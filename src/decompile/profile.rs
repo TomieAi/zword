@@ -10545,6 +10545,10 @@ mod tests {
         let text = output.decompilation.text();
         assert!(text.contains("__x87"), "{text}");
         assert!(text.contains("x87_stack"), "{text}");
+        // The 32-bit addressed memory operands print as the memory the
+        // load reads and the store writes.
+        assert!(text.contains("src="), "{text}");
+        assert!(text.contains("dst="), "{text}");
         assert!(!text.contains("__opaque"), "{text}");
     }
 

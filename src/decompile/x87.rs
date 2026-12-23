@@ -3,19 +3,21 @@
 //! A compiler that clears the registers a function used before it returns
 //! (GCC's `-fzero-call-used-regs=all`) also clears the x87 register stack:
 //! it pushes `N` zeros (`fldz`, `d9 ee`) and pops them again (`fstp st(0)`,
-//! `dd d8`), eight of each at every return. The lifter does not model the
-//! x87 stack, so each of those instructions is an opaque effect, and an
-//! opaque effect makes everything after it unknown.
+//! `dd d8`), eight of each at every return. Where the lifter does not
+//! model the x87 stack each of those instructions is an opaque effect,
+//! and an opaque effect makes everything after it unknown; where it does
+//! (IR schema 63, PE32 i386) each is an exact `Effect::X87` over the
+//! stack state, and the run prints as a chain of intrinsics.
 //!
 //! The pushes and pops of one such run leave the x87 stack as deep as it
-//! was. Nothing the lifter tracks is an x87 register, the x87 status word
-//! or its tag word, so the run changes no tracked state and reads none: it
-//! is modeled as a run of no-operations. Only a run inside one block, with
+//! was, with the registers it pushed marked empty again. The run changes
+//! no state the text shows and reads none it shows, so it is modeled as
+//! a run of no-operations either way. Only a run inside one block, with
 //! the pops directly after the pushes, is modeled, and only as many pairs
 //! as there are pushes and pops; any other x87 instruction (a load, a
-//! store, long double arithmetic) stays the opaque effect it was.
+//! store, long double arithmetic) stays as it was.
 
-use crate::ir::{Effect, FunctionIr, LiftStatus};
+use crate::ir::{Effect, FunctionIr, LiftStatus, X87Op};
 
 /// `fldz`: push +0.0 onto the x87 stack.
 const FLDZ: &str = "d9ee";
@@ -28,10 +30,38 @@ pub(super) fn is_x86(architecture: &str) -> bool {
     matches!(architecture, "x86_64" | "x86" | "i386")
 }
 
-/// The lift of an x87 instruction: an opaque effect, or from the x86-64
-/// core schema one bounded to what the instruction may write, which for
-/// these two is no tracked register, segment base, flag or memory.
-fn is_opaque(status: LiftStatus, effects: &[Effect]) -> bool {
+/// The lift of a clearing instruction: an opaque effect, from the
+/// x86-64 core schema one bounded to what the instruction may write
+/// (for these two, no tracked register, segment base, flag or memory),
+/// or from IR schema 63 the exact x87 operation the bytes name: a
+/// `LoadZero` push for `fldz`, a popping register `Store` for
+/// `fstp st(0)`.
+fn is_clearing(bytes: &str, status: LiftStatus, effects: &[Effect]) -> bool {
+    if status == LiftStatus::Exact {
+        return match effects {
+            [
+                Effect::X87 {
+                    op: X87Op::LoadZero,
+                    register: None,
+                    pops: 0,
+                    source: None,
+                    destination: None,
+                    ..
+                },
+            ] => bytes == FLDZ,
+            [
+                Effect::X87 {
+                    op: X87Op::Store,
+                    register: Some(0),
+                    pops: 1,
+                    source: None,
+                    destination: None,
+                    ..
+                },
+            ] => bytes == FSTP_ST0,
+            _ => false,
+        };
+    }
     status == LiftStatus::Opaque
         && match effects {
             [Effect::Opaque { .. }] => true,
@@ -60,13 +90,14 @@ fn is_opaque(status: LiftStatus, effects: &[Effect]) -> bool {
 /// modeled; the function's lift counts follow.
 pub(super) fn model_clearing(ir: &mut FunctionIr) -> usize {
     let mut modeled = 0;
+    let mut modeled_opaque = 0;
     for block in &mut ir.blocks {
         let instructions = &mut block.instructions;
         let mut index = 0;
         while index < instructions.len() {
             let is = |at: usize, bytes: &str| {
                 instructions.get(at).is_some_and(|insn| {
-                    insn.bytes.as_str() == bytes && is_opaque(insn.status, &insn.effects)
+                    insn.bytes.as_str() == bytes && is_clearing(bytes, insn.status, &insn.effects)
                 })
             };
             if !is(index, FLDZ) {
@@ -85,6 +116,7 @@ pub(super) fn model_clearing(ir: &mut FunctionIr) -> usize {
             // The innermost pairs: the last pushes and the first pops.
             for at in (pops_start - pairs..pops_start).chain(pops_start..pops_start + pairs) {
                 let insn = &mut instructions[at];
+                modeled_opaque += usize::from(insn.status == LiftStatus::Opaque);
                 insn.status = LiftStatus::Exact;
                 insn.effects = vec![Effect::Nop];
             }
@@ -93,9 +125,9 @@ pub(super) fn model_clearing(ir: &mut FunctionIr) -> usize {
             index = pops_start + pairs;
         }
     }
-    if modeled > 0 {
-        ir.opaque_count = ir.opaque_count.saturating_sub(modeled);
-        ir.exact_count += modeled;
+    if modeled_opaque > 0 {
+        ir.opaque_count = ir.opaque_count.saturating_sub(modeled_opaque);
+        ir.exact_count += modeled_opaque;
     }
     modeled
 }

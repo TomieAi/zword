@@ -62,6 +62,7 @@ const FAMILIES: &[(&str, Tail)] = &[
     ("float_", Tail::Any),
     ("intrinsic_", Tail::Any),
     ("x86_", Tail::Any),
+    ("x87_", Tail::Any),
     ("aarch64_", Tail::Any),
     ("arm32_", Tail::Any),
     ("repeat_lane", Tail::Any),

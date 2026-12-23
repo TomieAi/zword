@@ -4949,8 +4949,10 @@ impl Printer<'_> {
     /// `src=<value>` of an operation's source as the value it reads: a
     /// register narrowed to `bits` (printed in place), or a memory read at
     /// its address. Nothing is printed for a source whose address cannot
-    /// be printed as a plain memory read (a segment override, a 16- or
-    /// 32-bit address); the operation's input is then not in the text.
+    /// be printed as a plain memory read (a segment override or a 16-bit
+    /// address); the operation's input is then not in the text. A 32-bit
+    /// address prints as the i386 operation formed it, so an SSE scalar
+    /// or x87 memory operand names the memory it reads or writes.
     /// Returns whether `src=` was printed.
     fn source_operand(
         &mut self,
@@ -4989,7 +4991,9 @@ impl Printer<'_> {
         let register = |slice: &RegisterSlice| Variable::Register {
             root: slice.root.as_str().to_owned(),
         };
-        let whole = |slice: &RegisterSlice| slice.low_bit == 0 && slice.bits == 64;
+        let whole = |slice: &RegisterSlice, address_bits: u8| {
+            slice.low_bit == 0 && slice.bits == address_bits
+        };
         let mut first = true;
         match source {
             IrValue::Read { location } => match location.as_ref() {
@@ -5028,9 +5032,15 @@ impl Printer<'_> {
                     bits: width,
                 } if address.segment.is_none()
                     && address.linear_bits.is_none()
-                    && address.address_bits == 64
-                    && address.base.as_ref().is_none_or(whole)
-                    && address.index.as_ref().is_none_or(whole) =>
+                    && matches!(address.address_bits, 32 | 64)
+                    && address
+                        .base
+                        .as_ref()
+                        .is_none_or(|slice| whole(slice, address.address_bits))
+                    && address
+                        .index
+                        .as_ref()
+                        .is_none_or(|slice| whole(slice, address.address_bits)) =>
                 {
                     let base = address.base.as_ref().map(|s| read_of(&register(s)));
                     let index = address.index.as_ref().map(|s| read_of(&register(s)));
