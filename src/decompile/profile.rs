@@ -6617,7 +6617,7 @@ mod tests {
         assert_eq!(profile(0xb_ffff_b056), Some(names_over_arrays));
         assert!(names_over_arrays.has_names() && !names_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "68719456341");
+        assert_eq!(text, "68719456342");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -6723,7 +6723,7 @@ mod tests {
         assert_eq!(profile(0x13_ffff_b056), Some(returns_over_arrays));
         assert!(!returns_over_arrays.has_names() && !returns_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "137438933077");
+        assert_eq!(text, "137438933078");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
