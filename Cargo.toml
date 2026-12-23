@@ -1,3 +1,10 @@
+# Decoupling Phase 1: the root package plus extracted crates under
+# crates/ (nested families later, e.g. crates/zword-format/pe).
+# gui/, fuzz/ and fuzz-local/ keep their own workspaces, as before.
+[workspace]
+members = ["crates/zword-core"]
+exclude = ["gui", "fuzz", "fuzz-local"]
+
 [package]
 name = "zword"
 version = "0.2.4"
@@ -73,6 +80,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [dependencies]
+zword-core = { path = "crates/zword-core" }
 aes = "0.8"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 anyhow = "1.0"

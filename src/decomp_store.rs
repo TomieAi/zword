@@ -18,7 +18,7 @@ use sha2_fast::{Digest as FastDigest, Sha256 as FastSha256};
 use crate::analysis::{AnalysisStatus, BoundaryConfidence};
 use crate::batch_pack;
 use crate::decompile::pipeline::{Output, SsaDocument};
-use crate::decompile::profile::{self, ProfileId, SemanticProfile};
+use crate::decompile::profile::{self, ProfileId, SemanticProfile, SemanticProfileExt};
 use crate::decompile::{
     ConfidenceSummary, Coverage, DECOMPILATION_SCHEMA_VERSION, Decompilation, DecompilationStatus,
     SourceLine, Unknown,

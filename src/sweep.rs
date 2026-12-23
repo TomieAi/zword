@@ -774,6 +774,12 @@ const PE_I386_RET_SWEEP_PROFILE: &str = concat!(identity_version!(), "+image-swe
 /// preserve caller-cleanup evidence and restrict nested return inference.
 const PE_I386_CALLER_CLEANUP_SWEEP_PROFILE: &str =
     concat!(identity_version!(), "+image-sweep-v188");
+/// PE32 i386 from v207: v188's graphs (`AnalysisProfile::I386CallerCleanup`)
+/// with IR schema 62 and the readable twin of the dispatcher that lifts
+/// legacy SSE scalar floating point (semantic row 86). A function without
+/// an SSE scalar instruction keeps the pseudocode v188 gives it; v188 and
+/// earlier sweeps keep their keys and pseudocode.
+const PE_I386_SSE_SCALAR_SWEEP_PROFILE: &str = concat!(identity_version!(), "+image-sweep-v207");
 /// From v122: new sweeps of PE32+ x64 inputs (v116 before),
 /// with v116's graphs and the
 /// readable twin of the dispatcher that shows a Control Flow Guard
@@ -946,6 +952,7 @@ fn is_sealed_profile(name: &str) -> bool {
             | PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
             | PE_I386_RET_SWEEP_PROFILE
             | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+            | PE_I386_SSE_SCALAR_SWEEP_PROFILE
             | PE_X64_GUARD_DISPATCH_SWEEP_PROFILE
             | PE_X64_RESOURCE_CALLS_SWEEP_PROFILE
             | PE_X64_DISPATCH_FORMS_SWEEP_PROFILE
@@ -1286,6 +1293,7 @@ impl Manifest {
                     | PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
                     | PE_I386_RET_SWEEP_PROFILE
                     | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+                    | PE_I386_SSE_SCALAR_SWEEP_PROFILE
                     | PE_X64_GUARD_DISPATCH_SWEEP_PROFILE
                     | PE_X64_RESOURCE_CALLS_SWEEP_PROFILE
                     | PE_X64_DISPATCH_FORMS_SWEEP_PROFILE
@@ -3415,7 +3423,10 @@ fn with_call_pointers(mut key: ProfileKey) -> ProfileKey {
 /// Bit 114 belongs to the PE i386 profile and the two ARM32 profiles new
 /// plans take. Their earlier keys stay.
 fn argument_slot_key(name: &str) -> bool {
-    name == PE_I386_CALLER_CLEANUP_SWEEP_PROFILE || arm_byte_key(name)
+    matches!(
+        name,
+        PE_I386_CALLER_CLEANUP_SWEEP_PROFILE | PE_I386_SSE_SCALAR_SWEEP_PROFILE
+    ) || arm_byte_key(name)
 }
 
 fn with_argument_slots(mut key: ProfileKey) -> ProfileKey {
@@ -3428,7 +3439,12 @@ fn with_argument_slots(mut key: ProfileKey) -> ProfileKey {
 /// profile of new plans.
 fn with_named_objects(mut key: ProfileKey) -> ProfileKey {
     let base = semantic_profile_of(Some(&key));
-    if base.has_x64_call_evidence() || key.name == PE_I386_CALLER_CLEANUP_SWEEP_PROFILE {
+    if base.has_x64_call_evidence()
+        || matches!(
+            key.name.as_str(),
+            PE_I386_CALLER_CLEANUP_SWEEP_PROFILE | PE_I386_SSE_SCALAR_SWEEP_PROFILE
+        )
+    {
         key.semantic_profile = semantic_profiles::with_named_objects(base).id;
     }
     key
@@ -4144,6 +4160,7 @@ fn intel_keys(key: &ProfileKey) -> (Option<ProfileKey>, Option<ProfileKey>) {
             | PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
             | PE_I386_RET_SWEEP_PROFILE
             | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+            | PE_I386_SSE_SCALAR_SWEEP_PROFILE
             | ELF_X64_SIGNED_DISPATCH_SWEEP_PROFILE
             | ELF_X64_UNGUARDED_TABLES_SWEEP_PROFILE
             | ELF_X64_SHIFTED_DISPATCH_SWEEP_PROFILE
@@ -4158,6 +4175,7 @@ fn intel_keys(key: &ProfileKey) -> (Option<ProfileKey>, Option<ProfileKey>) {
                 | PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
                 | PE_I386_RET_SWEEP_PROFILE
                 | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+                | PE_I386_SSE_SCALAR_SWEEP_PROFILE
         ))
     .then(|| stack_store_newest_key(key.clone()));
     (leavew, stack_stores)
@@ -4680,6 +4698,7 @@ fn profile(name: &str) -> ProfileKey {
         PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
         | PE_I386_RET_SWEEP_PROFILE
         | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE => crate::ir::AARCH64_PE_GAPS_IR_SCHEMA_VERSION,
+        PE_I386_SSE_SCALAR_SWEEP_PROFILE => crate::ir::I386_SSE_SCALAR_IR_SCHEMA_VERSION,
         MACHO_READABLE_SWEEP_PROFILE => crate::ir::AARCH64_AES_IR_SCHEMA_VERSION,
         PPU_SWEEP_PROFILE => crate::ir::PPU_CONDITION_IR_SCHEMA_VERSION,
         SPU_SWEEP_PROFILE => crate::ir::SPU_LOCAL_STORE_IR_SCHEMA_VERSION,
@@ -4823,6 +4842,11 @@ fn profile(name: &str) -> ProfileKey {
         | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE => {
             semantic_profiles::with_readable(semantic_profiles::pe_i386_import_thunks())
         }
+        // The row-86 dispatcher: its readable twin keeps row 79 or 84 for
+        // a function without an SSE scalar instruction.
+        PE_I386_SSE_SCALAR_SWEEP_PROFILE => {
+            semantic_profiles::with_readable(semantic_profiles::i386_sse_scalar())
+        }
         PE_X64_GUARD_DISPATCH_SWEEP_PROFILE => {
             semantic_profiles::with_readable(semantic_profiles::x86_guard_dispatch())
         }
@@ -4941,6 +4965,7 @@ fn profile(name: &str) -> ProfileKey {
                 | PE_I386_IMPORT_THUNKS_SWEEP_PROFILE
                 | PE_I386_RET_SWEEP_PROFILE
                 | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+                | PE_I386_SSE_SCALAR_SWEEP_PROFILE
                 | PE_X64_GUARD_DISPATCH_SWEEP_PROFILE
                 | PE_X64_RESOURCE_CALLS_SWEEP_PROFILE
                 | PE_X64_DISPATCH_FORMS_SWEEP_PROFILE
@@ -5555,6 +5580,7 @@ fn prepare_earlier_sweep_without_snapshot(
         profile(PE_X64_RESOURCE_CALLS_SWEEP_PROFILE),
         profile(PE_X64_GUARD_DISPATCH_SWEEP_PROFILE),
         profile(PE_AARCH64_SWEEP_PROFILE),
+        profile(PE_I386_SSE_SCALAR_SWEEP_PROFILE),
         profile(PE_I386_CALLER_CLEANUP_SWEEP_PROFILE),
         profile(PE_I386_RET_SWEEP_PROFILE),
         profile(PE_I386_IMPORT_THUNKS_SWEEP_PROFILE),
@@ -6032,7 +6058,10 @@ fn snapshot_sweep_profile_for_id(
     let x86 = |name| {
         let mode = if matches!(
             name,
-            XBE_SWEEP_PROFILE | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE | SWEEP_PROFILE
+            XBE_SWEEP_PROFILE
+                | PE_I386_CALLER_CLEANUP_SWEEP_PROFILE
+                | PE_I386_SSE_SCALAR_SWEEP_PROFILE
+                | SWEEP_PROFILE
         ) {
             SnapshotCpu::I386
         } else {
@@ -6058,7 +6087,7 @@ fn snapshot_sweep_profile_for_id(
             // that).
             Some(0x8664) => x86(PE_X64_SIGNED_DISPATCH_SWEEP_PROFILE),
             Some(0xaa64) => ordinary(PE_AARCH64_FLOAT_CHECKS_SWEEP_PROFILE),
-            _ if snapshot_is_pe32_i386(&mut file) => x86(PE_I386_CALLER_CLEANUP_SWEEP_PROFILE),
+            _ if snapshot_is_pe32_i386(&mut file) => x86(PE_I386_SSE_SCALAR_SWEEP_PROFILE),
             _ => ordinary(SWEEP_PROFILE),
         };
     }
@@ -7567,6 +7596,7 @@ impl SweepRunner {
             || manifest.profile.as_ref() == Some(&profile(PE_I386_IMPORT_THUNKS_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_I386_RET_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_I386_CALLER_CLEANUP_SWEEP_PROFILE))
+            || manifest.profile.as_ref() == Some(&profile(PE_I386_SSE_SCALAR_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_X64_CATCH_CONTINUATION_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_AARCH64_SWEEP_PROFILE))
             || manifest.profile.as_ref() == Some(&profile(PE_X64_PACKED_CONVERT_SWEEP_PROFILE))
@@ -7964,7 +7994,7 @@ impl SweepRunner {
                 AnalysisProfile::I386Abi
             }
             Some(PE_I386_RET_SWEEP_PROFILE) => AnalysisProfile::I386Returns,
-            Some(PE_I386_CALLER_CLEANUP_SWEEP_PROFILE) => AnalysisProfile::I386CallerCleanup,
+            Some(PE_I386_CALLER_CLEANUP_SWEEP_PROFILE | PE_I386_SSE_SCALAR_SWEEP_PROFILE) => AnalysisProfile::I386CallerCleanup,
             Some(LEGACY_V53_SWEEP_PROFILE) => AnalysisProfile::PreMipsO32,
             Some(
                 SWEEP_PROFILE
@@ -18852,7 +18882,7 @@ user-definitions
     }
 
     #[test]
-    fn v188_is_the_pe32_i386_default_and_earlier_plans_keep_their_keys() -> Result<()> {
+    fn v207_is_the_pe32_i386_default_and_earlier_plans_keep_their_keys() -> Result<()> {
         let root = std::env::temp_dir().join(format!(
             "zword-sweep-v188-{}-{}",
             std::process::id(),
@@ -18873,15 +18903,22 @@ user-definitions
         fs::write(&path, &bytes)?;
         let other = snapshot_sweep_profile(&root, &path)?.0;
         let _ = fs::remove_dir_all(&root);
-        // v187 and v188 change the graph analyzer. Both still take the
-        // i386 semantic layers and the same row-84 dispatcher as v128.
+        // v187 and v188 change the graph analyzer; v207 keeps v188's
+        // graphs and takes IR schema 62 and the row-86 dispatcher.
         assert_eq!(
             picked,
-            (
-                PE_I386_CALLER_CLEANUP_SWEEP_PROFILE,
-                false,
-                SnapshotCpu::I386
-            )
+            (PE_I386_SSE_SCALAR_SWEEP_PROFILE, false, SnapshotCpu::I386)
+        );
+        assert!(PE_I386_SSE_SCALAR_SWEEP_PROFILE.ends_with("+image-sweep-v207"));
+        assert!(is_sealed_profile(PE_I386_SSE_SCALAR_SWEEP_PROFILE));
+        let v207 = profile(PE_I386_SSE_SCALAR_SWEEP_PROFILE);
+        assert_eq!(
+            v207.ir_schema_version,
+            crate::ir::I386_SSE_SCALAR_IR_SCHEMA_VERSION
+        );
+        assert_eq!(
+            v207.semantic_profile,
+            semantic_profiles::with_readable(semantic_profiles::i386_sse_scalar()).id
         );
         assert_eq!(other, SWEEP_PROFILE);
         assert!(PE_I386_RET_SWEEP_PROFILE.ends_with("+image-sweep-v187"));

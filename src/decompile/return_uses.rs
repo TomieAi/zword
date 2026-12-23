@@ -317,26 +317,9 @@ pub(crate) fn float_reaches_a_reader(callees: &dyn CalleeSource, reached: &Reach
             .any(|reached| takes_float(callees, reached) == TakesFloat::Yes)
 }
 
-/// Which parts of an [`UnreadResult`] a profile reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct UnreadView {
-    /// [`ReachedCalls::float`] and [`ReachedCalls::float_callees`]
-    /// (semantic profile bit 91).
-    pub float_calls: bool,
-    /// [`ReachedCalls::second`] (semantic profile bit 92).
-    pub second_calls: bool,
-}
-
-impl UnreadView {
-    /// The view without the calls a floating-point register reaches: the
-    /// question a profile asks first, which costs no walk of a callee.
-    pub(crate) const fn without_float_calls(self) -> Self {
-        Self {
-            float_calls: false,
-            ..self
-        }
-    }
-}
+/// Which parts of an [`UnreadResult`] a profile reads. Defined in
+/// zword-core with the profile type (decoupling Phase 1).
+pub use zword_core::profile::UnreadView;
 
 /// What a callee source answers for `unread_result` and
 /// `unread_result_handed_on` under `view`: `answer` without the parts the

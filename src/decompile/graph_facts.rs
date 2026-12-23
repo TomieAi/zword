@@ -44,6 +44,7 @@ pub(crate) enum Fact {
     X86VexExtract,
     X86Leavew,
     X86PackedConvert,
+    I386SseScalar,
     X86XmmArgumentWrite,
     PeX64Call,
     PeResourceLoader,

@@ -1,4 +1,5 @@
-//! Scalar effects for 32-bit x86, including explicit FS and GS memory operands.
+//! Scalar effects for 32-bit x86, including explicit FS and GS memory
+//! operands and, from IR schema 62, legacy SSE scalar floating point.
 
 use iced_x86::{
     Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind,
@@ -8,9 +9,9 @@ use iced_x86::{
 use super::{
     BinaryOp, ControlTarget, Effect, EffectiveAddress, EffectiveAddressParts, FlagRule,
     I386_ABI_IR_SCHEMA_VERSION, I386_INTEGER_IR_SCHEMA_VERSION, I386_SEGMENT_IR_SCHEMA_VERSION,
-    InstructionIr, LiftStatus, Location, RegisterSlice, SelectCondition, Value, X86BitCountOp,
-    binary, binary_constant, decode_hex_into, location_bits, opaque, operand_immediate, read,
-    unsupported, x86_core,
+    I386_SSE_SCALAR_IR_SCHEMA_VERSION, InstructionIr, LiftStatus, Location, RegisterSlice,
+    SelectCondition, Value, X86BitCountOp, X86FloatOp, binary, binary_constant, decode_hex_into,
+    location_bits, opaque, operand_immediate, read, unsupported, x86_core,
 };
 use crate::analysis::InstructionRecord;
 
@@ -158,6 +159,12 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
         _ => return unsupported("control flow form is not modeled for 32-bit x86"),
     }
 
+    // Legacy SSE scalar floating point, from IR schema 62 only.
+    if schema_version >= I386_SSE_SCALAR_IR_SCHEMA_VERSION
+        && let Some(effects) = lift_sse_scalar(operands)
+    {
+        return (LiftStatus::Exact, effects);
+    }
     let effects = match instruction.mnemonic() {
         Mnemonic::Nop => Some(vec![Effect::Nop]),
         Mnemonic::Mov => lift_mov(operands),
@@ -179,6 +186,131 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
     match effects {
         Some(effects) => (LiftStatus::Exact, effects),
         None => unsupported("instruction or operand form is not modeled for 32-bit x86"),
+    }
+}
+
+/// Legacy SSE scalar floating point (IR schema 62), mirroring the x86-64
+/// lift in `x86_simd`: MOVSS/MOVSD moves, one [`Effect::X86Float`] for the
+/// arithmetic, comparison and conversion forms, and the register-zeroing
+/// XORPS/XORPD form. The packed forms, the MMX forms and the VEX and EVEX
+/// encodings stay opaque, as do the 64-bit integer conversion forms,
+/// which 32-bit code cannot encode. Memory operands keep the 32-bit
+/// effective address and segment rules of the integer lift.
+fn lift_sse_scalar(operands: Operands<'_>) -> Option<Vec<Effect>> {
+    use Code::*;
+    use X86FloatOp::*;
+    let instruction = operands.instruction;
+    if instruction.encoding() != iced_x86::EncodingKind::Legacy || instruction.op_count() != 2 {
+        return None;
+    }
+    match instruction.code() {
+        Movss_xmm_xmmm32 | Movss_xmmm32_xmm => return lift_sse_move(operands, 32),
+        Movsd_xmm_xmmm64 | Movsd_xmmm64_xmm => return lift_sse_move(operands, 64),
+        // The zeroing idiom only: a packed XOR of two registers, or of a
+        // register with memory, is a packed operation and stays opaque.
+        Xorps_xmm_xmmm128 | Xorpd_xmm_xmmm128 => {
+            let destination = instruction.op0_register();
+            if instruction.op0_kind() != OpKind::Register
+                || instruction.op1_kind() != OpKind::Register
+                || instruction.op1_register() != destination
+                || !destination.is_xmm()
+                || destination.number() >= 8
+            {
+                return None;
+            }
+            let register = Location::Register {
+                slice: xmm_slice(destination, 128),
+            };
+            let value = binary(
+                BinaryOp::Xor,
+                read(register.clone()),
+                read(register.clone()),
+                128,
+            );
+            return Some(vec![write(register, value)]);
+        }
+        _ => {}
+    }
+    let (op, bits, integer_bits) = match instruction.code() {
+        Addss_xmm_xmmm32 => (Add, 32, None),
+        Addsd_xmm_xmmm64 => (Add, 64, None),
+        Subss_xmm_xmmm32 => (Subtract, 32, None),
+        Subsd_xmm_xmmm64 => (Subtract, 64, None),
+        Mulss_xmm_xmmm32 => (Multiply, 32, None),
+        Mulsd_xmm_xmmm64 => (Multiply, 64, None),
+        Divss_xmm_xmmm32 => (Divide, 32, None),
+        Divsd_xmm_xmmm64 => (Divide, 64, None),
+        Minss_xmm_xmmm32 => (Minimum, 32, None),
+        Minsd_xmm_xmmm64 => (Minimum, 64, None),
+        Maxss_xmm_xmmm32 => (Maximum, 32, None),
+        Maxsd_xmm_xmmm64 => (Maximum, 64, None),
+        Sqrtss_xmm_xmmm32 => (SquareRoot, 32, None),
+        Sqrtsd_xmm_xmmm64 => (SquareRoot, 64, None),
+        Comiss_xmm_xmmm32 => (CompareOrdered, 32, None),
+        Comisd_xmm_xmmm64 => (CompareOrdered, 64, None),
+        Ucomiss_xmm_xmmm32 => (CompareUnordered, 32, None),
+        Ucomisd_xmm_xmmm64 => (CompareUnordered, 64, None),
+        Cvtsi2ss_xmm_rm32 => (FromSigned, 32, Some(32)),
+        Cvtsi2sd_xmm_rm32 => (FromSigned, 64, Some(32)),
+        Cvtss2sd_xmm_xmmm32 => (Widen, 64, None),
+        Cvtsd2ss_xmm_xmmm64 => (Narrow, 32, None),
+        Cvtss2si_r32_xmmm32 => (ToSigned, 32, Some(32)),
+        Cvtsd2si_r32_xmmm64 => (ToSigned, 64, Some(32)),
+        Cvttss2si_r32_xmmm32 => (ToSignedTruncate, 32, Some(32)),
+        Cvttsd2si_r32_xmmm64 => (ToSignedTruncate, 64, Some(32)),
+        _ => return None,
+    };
+    if instruction.op0_kind() != OpKind::Register {
+        return None;
+    }
+    let destination = instruction.op0_register();
+    let register = if op.to_integer() {
+        register_slice(destination).filter(|slice| slice.bits == 32 && slice.low_bit == 0)?
+    } else {
+        if !destination.is_xmm() || destination.number() >= 8 {
+            return None;
+        }
+        xmm_slice(destination, 128)
+    };
+    let source_bits = op.source_bits(bits, integer_bits)?;
+    let source = operands.location_bits(1, source_bits)?;
+    Some(vec![Effect::X86Float {
+        op,
+        bits,
+        integer_bits,
+        register,
+        source: read(source),
+    }])
+}
+
+/// MOVSS/MOVSD, as the x86-64 lift models them: a load from memory clears
+/// the lanes above the scalar, a register-to-register move merges into
+/// the low lane and keeps the rest, and a store writes the low lane.
+fn lift_sse_move(operands: Operands<'_>, bits: u16) -> Option<Vec<Effect>> {
+    let instruction = operands.instruction;
+    let into_xmm =
+        instruction.op0_kind() == OpKind::Register && instruction.op0_register().is_xmm();
+    let clears_upper_xmm = into_xmm && instruction.op1_kind() == OpKind::Memory;
+    let destination_bits = if clears_upper_xmm { 128 } else { bits };
+    let destination = operands.location_bits(0, destination_bits)?;
+    let source = read(operands.location_bits(1, bits)?);
+    let value = if clears_upper_xmm {
+        Value::Extend {
+            value: Box::new(source),
+            bits: 128,
+            signed: false,
+        }
+    } else {
+        source
+    };
+    Some(vec![write(destination, value)])
+}
+
+fn xmm_slice(register: Register, bits: u8) -> RegisterSlice {
+    RegisterSlice {
+        root: format!("xmm{}", register.number()).into(),
+        low_bit: 0,
+        bits,
     }
 }
 
@@ -499,6 +631,40 @@ impl Operands<'_> {
         match self.location(operand) {
             Some(location) => (location_bits(&location) == bits).then(|| read(location)),
             None => operand_immediate(self.instruction, operand, bits),
+        }
+    }
+
+    /// An operand of `bits` bits: an XMM register, a general register of
+    /// that width, or a memory operand of that width at the 32-bit (or
+    /// 16-bit, under an address-size prefix) effective address, with the
+    /// segment rules of [`Operands::location`]. The SSE scalar lift reads
+    /// its operands this way; the integer lift keeps the narrower
+    /// [`Operands::location`], whose memory widths stop at 32 bits.
+    fn location_bits(self, operand: u32, bits: u16) -> Option<Location> {
+        let instruction = self.instruction;
+        match instruction.op_kind(operand) {
+            OpKind::Register => {
+                let register = instruction.op_register(operand);
+                let slice = if register.is_xmm() && register.number() < 8 {
+                    xmm_slice(register, u8::try_from(bits).ok()?)
+                } else {
+                    register_slice(register).filter(|slice| u16::from(slice.bits) == bits)?
+                };
+                Some(Location::Register { slice })
+            }
+            OpKind::Memory => {
+                let segment = match instruction.segment_prefix() {
+                    Register::FS if self.model_segments => Some("fs"),
+                    Register::GS if self.model_segments => Some("gs"),
+                    Register::FS | Register::GS => return None,
+                    _ => None,
+                };
+                Some(Location::Memory {
+                    address: effective_address(instruction, segment)?,
+                    bits,
+                })
+            }
+            _ => None,
         }
     }
 
@@ -864,5 +1030,211 @@ mod tests {
             branch.effects.as_slice(),
             [Effect::Opaque { reason }] if reason == "branch target is not modeled"
         ));
+    }
+
+    #[test]
+    fn sse_scalar_float_lifts_at_schema_62_and_stays_opaque_before_it() {
+        use X86FloatOp::*;
+        // Mnemonic, float op, lane bits and integer bits, from the Intel
+        // SDM operation section of each instruction; the source is xmm1's
+        // low lane unless the encoding names memory or a general register.
+        for (bytes, op, bits, integer_bits, source_bits) in [
+            ("f30f58c1", Add, 32, None, 32),              // addss xmm0, xmm1
+            ("f20f58c1", Add, 64, None, 64),              // addsd xmm0, xmm1
+            ("f30f5cc1", Subtract, 32, None, 32),         // subss
+            ("f20f5cc1", Subtract, 64, None, 64),         // subsd
+            ("f30f59c1", Multiply, 32, None, 32),         // mulss
+            ("f20f59c1", Multiply, 64, None, 64),         // mulsd
+            ("f30f5ec1", Divide, 32, None, 32),           // divss
+            ("f20f5ec1", Divide, 64, None, 64),           // divsd
+            ("f30f5dc1", Minimum, 32, None, 32),          // minss
+            ("f20f5dc1", Minimum, 64, None, 64),          // minsd
+            ("f30f5fc1", Maximum, 32, None, 32),          // maxss
+            ("f20f5fc1", Maximum, 64, None, 64),          // maxsd
+            ("f30f51c1", SquareRoot, 32, None, 32),       // sqrtss
+            ("f20f51c1", SquareRoot, 64, None, 64),       // sqrtsd
+            ("0f2fc1", CompareOrdered, 32, None, 32),     // comiss xmm0, xmm1
+            ("660f2fc1", CompareOrdered, 64, None, 64),   // comisd
+            ("0f2ec1", CompareUnordered, 32, None, 32),   // ucomiss
+            ("660f2ec1", CompareUnordered, 64, None, 64), // ucomisd
+            ("f30f5ac1", Widen, 64, None, 32),            // cvtss2sd
+            ("f20f5ac1", Narrow, 32, None, 64),           // cvtsd2ss
+        ] {
+            let instruction = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert_eq!(instruction.status, LiftStatus::Exact, "{bytes}");
+            assert_eq!(
+                instruction.effects,
+                vec![Effect::X86Float {
+                    op,
+                    bits,
+                    integer_bits,
+                    register: xmm_slice(Register::XMM0, 128),
+                    source: read(Location::Register {
+                        slice: xmm_slice(Register::XMM1, source_bits),
+                    }),
+                }],
+                "{bytes}"
+            );
+            let old = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION - 1);
+            assert_eq!(old.status, LiftStatus::Opaque, "{bytes}");
+        }
+        // Memory sources keep the 32-bit effective address: comiss xmm0,
+        // [eax] reads 32 bits at eax, cvtsi2sd xmm0, [ebp-4] a signed
+        // 32-bit integer, cvttsd2si eax, [eax] a 64-bit double into eax.
+        let comiss = lift_hex_for_schema("0f2f00", I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+        assert!(matches!(
+            comiss.effects.as_slice(),
+            [Effect::X86Float {
+                op: CompareOrdered,
+                bits: 32,
+                source: Value::Read { location },
+                ..
+            }] if matches!(location.as_ref(), Location::Memory { address, bits: 32 }
+                if address.address_bits == 32
+                    && address.base.as_ref().is_some_and(|base| base.root == "eax" && base.bits == 32))
+        ));
+        let cvtsi2sd = lift_hex_for_schema("f20f2a45fc", I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+        assert!(matches!(
+            cvtsi2sd.effects.as_slice(),
+            [Effect::X86Float {
+                op: FromSigned,
+                bits: 64,
+                integer_bits: Some(32),
+                source: Value::Read { location },
+                ..
+            }] if matches!(location.as_ref(), Location::Memory { address, bits: 32 }
+                if address.displacement == -4
+                    && address.base.as_ref().is_some_and(|base| base.root == "ebp"))
+        ));
+        for (bytes, op, bits) in [
+            ("f30f2dc1", ToSigned, 32),         // cvtss2si eax, xmm1
+            ("f20f2dc1", ToSigned, 64),         // cvtsd2si eax, xmm1
+            ("f30f2cc1", ToSignedTruncate, 32), // cvttss2si eax, xmm1
+            ("f20f2cc1", ToSignedTruncate, 64), // cvttsd2si eax, xmm1
+        ] {
+            let instruction = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert_eq!(
+                instruction.effects,
+                vec![Effect::X86Float {
+                    op,
+                    bits,
+                    integer_bits: Some(32),
+                    register: register_slice(Register::EAX).unwrap(),
+                    source: read(Location::Register {
+                        slice: xmm_slice(Register::XMM1, bits as u8),
+                    }),
+                }],
+                "{bytes}"
+            );
+        }
+        // cvtsi2ss xmm0, eax: the source is the general register.
+        let cvtsi2ss = lift_hex_for_schema("f30f2ac0", I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+        assert_eq!(
+            cvtsi2ss.effects,
+            vec![Effect::X86Float {
+                op: FromSigned,
+                bits: 32,
+                integer_bits: Some(32),
+                register: xmm_slice(Register::XMM0, 128),
+                source: read(Location::Register {
+                    slice: register_slice(Register::EAX).unwrap(),
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn sse_scalar_moves_merge_or_clear_upper_lanes_like_x86_64() {
+        // movss xmm0, [eax]: the load clears the lanes above the scalar.
+        let load = lift_hex_for_schema("f30f1000", I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+        assert_eq!(load.status, LiftStatus::Exact);
+        assert!(matches!(
+            load.effects.as_slice(),
+            [Effect::Write {
+                destination: Location::Register { slice },
+                value: Value::Extend { bits: 128, signed: false, value },
+                zero_extend_upper: false,
+            }] if slice.root == "xmm0" && slice.bits == 128
+                && matches!(value.as_ref(), Value::Read { location }
+                    if matches!(location.as_ref(), Location::Memory { bits: 32, .. }))
+        ));
+        // movsd xmm0, [eax]: a 64-bit load, upper lanes cleared.
+        let load64 = lift_hex_for_schema("f20f1000", I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+        assert!(matches!(
+            load64.effects.as_slice(),
+            [Effect::Write {
+                value: Value::Extend { bits: 128, value, .. },
+                ..
+            }] if matches!(value.as_ref(), Value::Read { location }
+                if matches!(location.as_ref(), Location::Memory { bits: 64, .. }))
+        ));
+        // movss xmm0, xmm1 and movsd xmm0, xmm1 merge into the low lane.
+        for (bytes, bits) in [("f30f10c1", 32), ("f20f10c1", 64)] {
+            let merge = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert_eq!(
+                merge.effects,
+                vec![write(
+                    Location::Register {
+                        slice: xmm_slice(Register::XMM0, bits),
+                    },
+                    read(Location::Register {
+                        slice: xmm_slice(Register::XMM1, bits),
+                    }),
+                )],
+                "{bytes}"
+            );
+        }
+        // movss [eax], xmm1 and movsd [eax], xmm1 store the low lane.
+        for (bytes, bits) in [("f30f1108", 32), ("f20f1108", 64)] {
+            let store = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert!(
+                matches!(
+                    store.effects.as_slice(),
+                    [Effect::Write {
+                        destination: Location::Memory { bits: width, .. },
+                        value: Value::Read { location },
+                        ..
+                    }] if *width == u16::from(bits)
+                        && matches!(location.as_ref(), Location::Register { slice }
+                            if slice.root == "xmm1" && slice.bits == bits)
+                ),
+                "{bytes}"
+            );
+        }
+        for bytes in ["f30f1000", "f20f1108"] {
+            let old = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION - 1);
+            assert_eq!(old.status, LiftStatus::Opaque, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn sse_zeroing_idiom_lifts_and_packed_forms_stay_opaque() {
+        for (bytes, root) in [("0f57c0", "xmm0"), ("660f57c9", "xmm1")] {
+            let zero = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert_eq!(zero.status, LiftStatus::Exact, "{bytes}");
+            assert!(
+                matches!(
+                    zero.effects.as_slice(),
+                    [Effect::Write {
+                        destination: Location::Register { slice },
+                        value: Value::Binary { op: BinaryOp::Xor, bits: 128, .. },
+                        ..
+                    }] if slice.root == root && slice.bits == 128
+                ),
+                "{bytes}"
+            );
+        }
+        for bytes in [
+            "0f57c1",   // xorps xmm0, xmm1: packed, not the zeroing idiom
+            "0f5700",   // xorps xmm0, [eax]
+            "0f58c1",   // addps xmm0, xmm1
+            "660f58c1", // addpd xmm0, xmm1
+            "0f28c1",   // movaps xmm0, xmm1
+            "0f6ec0",   // movd xmm0, eax
+            "0f2ac8",   // cvtpi2ps xmm1, mm0
+        ] {
+            let instruction = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
+            assert_eq!(instruction.status, LiftStatus::Opaque, "{bytes}");
+        }
     }
 }

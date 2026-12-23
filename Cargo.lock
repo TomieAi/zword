@@ -2266,4 +2266,12 @@ dependencies = [
  "yaxpeax-arch",
  "yaxpeax-arm",
  "zip",
+ "zword-core",
+]
+
+[[package]]
+name = "zword-core"
+version = "0.2.4"
+dependencies = [
+ "serde",
 ]
