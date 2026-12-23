@@ -1,9 +1,8 @@
 # Decoupling Phase 1: the root package plus extracted crates under
 # crates/ (nested families later, e.g. crates/zword-format/pe).
-# gui/, fuzz/ and fuzz-local/ keep their own workspaces, as before.
+# Nested crates with their own [workspace] stay out, as before.
 [workspace]
 members = ["crates/zword-core"]
-exclude = ["gui", "fuzz", "fuzz-local"]
 
 [package]
 name = "zword"
