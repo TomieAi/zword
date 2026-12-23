@@ -80,7 +80,7 @@ todo = "deny"
 unimplemented = "deny"
 
 [dependencies]
-zword-core = { path = "crates/zword-core" }
+zword-core = { version = "0.2.4", path = "crates/zword-core" }
 aes = "0.8"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 anyhow = "1.0"

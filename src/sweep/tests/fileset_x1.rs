@@ -1,6 +1,7 @@
 //! V2 selects the extended decoder independently of the observed subtype.
 
 use super::*;
+use crate::decompile::profile::SemanticProfileExt;
 use crate::{fileset_view, image::fileset_starts, store::Snapshot};
 
 fn collection() -> Vec<u8> {
