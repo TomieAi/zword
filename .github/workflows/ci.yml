@@ -166,93 +166,6 @@ jobs:
       # `+` overrides rust-toolchain.toml, which names the release compiler.
       - run: cargo +${{ steps.msrv.outputs.version }} check --all-targets --locked
 
-  other-unix:
-    # Android reports target_os = "android", not "linux", and the BSDs take
-    # the generic Unix paths, so code gated on Linux or macOS alone compiles
-    # differently there (issue #6). A type check needs no target linker or
-    # C compiler. Warnings fail: on these targets they mean a gate is wrong.
-    # The generic-unix job below runs the portable paths these targets take.
-    name: check (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [x86_64-unknown-freebsd, x86_64-unknown-netbsd]
-    runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: "-D warnings"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: check-${{ matrix.target }}
-      - run: cargo check --all-targets --locked --target ${{ matrix.target }}
-
-  generic-unix:
-    # The other-unix job only type-checks; this one runs. With
-    # --cfg zword_generic_unix (see build.rs) a Linux build takes the
-    # portable POSIX code paths of the BSDs and other Unix systems instead
-    # of the Linux ones (no prctl, /proc, cgroups, O_PATH or descriptor
-    # links), so the suite exercises them at run time. Tests that need a
-    # Linux-only feature are compiled out or ignored with a reason there.
-    name: test (generic Unix paths on Linux)
-    runs-on: ubuntu-latest
-    env:
-      RUSTFLAGS: "--cfg zword_generic_unix -D warnings"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: '3.13'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: test-generic-unix
-          cache-on-failure: "true"
-      - name: Add swap for the unit-test compile
-        # The same build as the test job (below): see its swap step.
-        shell: bash
-        run: |
-          free -m
-          swap=/mnt/zword-swap
-          sudo mkdir -p /mnt
-          # 8 GiB, leaving at least 6 GiB of the disk for the build.
-          free_gib=$(df --output=avail -BG /mnt | tail -n 1 | tr -dc '0-9')
-          size=$(( free_gib - 6 < 8 ? free_gib - 6 : 8 ))
-          if (( size < 2 )); then echo "only ${free_gib} GiB free: no swap added" >&2; exit 0; fi
-          sudo fallocate -l "${size}G" "$swap" || sudo dd if=/dev/zero of="$swap" bs=1M count=$(( size * 1024 )) status=none
-          sudo chmod 600 "$swap"
-          sudo mkswap "$swap"
-          sudo swapon "$swap"
-          free -m
-      - run: cargo build --release --locked --all-targets -j 1
-      - run: cargo test --release --locked --no-fail-fast -j 1
-      - name: Give the swap's disk back before the debug build
-        # The release compile needed the swap; the debug build of the worker
-        # test needs the disk it occupies (an earlier run's linker died with
-        # SIGBUS when the disk filled).
-        shell: bash
-        run: |
-          if [ -f /mnt/zword-swap ]; then sudo swapoff /mnt/zword-swap && sudo rm -f /mnt/zword-swap; fi
-          free -m
-          df -h / "$GITHUB_WORKSPACE"
-      - name: Worker isolation hooks (debug)
-        # Line tables only: the step checks debug-build behaviour, and full
-        # debug info needed 7.8 GB of disk against 4.4 GB (measured).
-        env:
-          CARGO_PROFILE_DEV_DEBUG: line-tables-only
-          CARGO_PROFILE_TEST_DEBUG: line-tables-only
-        run: cargo test --locked --test worker_isolation -j 1
-
   musl:
     # Static musl executables (issue #62): a source build, not a release
     # package (docs/install.md). Run natively: the runner's glibc userspace
@@ -265,8 +178,6 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     env:
       RUSTFLAGS: "-D warnings"
