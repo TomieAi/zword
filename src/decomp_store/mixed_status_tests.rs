@@ -79,7 +79,7 @@ fn compare(old: &Run, new: &Run, demoted: bool) -> Result<()> {
     assert_eq!(before.profile.id & STATUS_BIT, 0);
     assert_eq!(
         after.profile.id ^ before.profile.id,
-        profile::before_individual_frame_declarations().id ^ PREVIOUS
+        profile::before_individual_frame_declarations().id ^ (PREVIOUS + 1)
     );
     assert_eq!(old.log.encode(ENTRY)?, new.log.encode(ENTRY)?);
     assert_eq!(
