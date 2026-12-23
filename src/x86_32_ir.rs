@@ -1,5 +1,6 @@
 //! Scalar effects for 32-bit x86, including explicit FS and GS memory
-//! operands and, from IR schema 62, legacy SSE scalar floating point.
+//! operands and, from IR schema 62, legacy SSE scalar floating point
+//! and, from IR schema 63, the x87 floating-point stack.
 
 use iced_x86::{
     Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind,
@@ -9,9 +10,10 @@ use iced_x86::{
 use super::{
     BinaryOp, ControlTarget, Effect, EffectiveAddress, EffectiveAddressParts, FlagRule,
     I386_ABI_IR_SCHEMA_VERSION, I386_INTEGER_IR_SCHEMA_VERSION, I386_SEGMENT_IR_SCHEMA_VERSION,
-    I386_SSE_SCALAR_IR_SCHEMA_VERSION, InstructionIr, LiftStatus, Location, RegisterSlice,
-    SelectCondition, Value, X86BitCountOp, X86FloatOp, binary, binary_constant, decode_hex_into,
-    location_bits, opaque, operand_immediate, read, unsupported, x86_core,
+    I386_SSE_SCALAR_IR_SCHEMA_VERSION, I386_X87_IR_SCHEMA_VERSION, InstructionIr, LiftStatus,
+    Location, RegisterSlice, SelectCondition, Value, X86BitCountOp, X86FloatOp, X87Op, binary,
+    binary_constant, decode_hex_into, location_bits, opaque, operand_immediate, read, unsupported,
+    x86_core,
 };
 use crate::analysis::InstructionRecord;
 
@@ -165,6 +167,12 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
     {
         return (LiftStatus::Exact, effects);
     }
+    // The x87 stack, from IR schema 63 only.
+    if schema_version >= I386_X87_IR_SCHEMA_VERSION
+        && let Some(effects) = lift_x87(operands)
+    {
+        return (LiftStatus::Exact, effects);
+    }
     let effects = match instruction.mnemonic() {
         Mnemonic::Nop => Some(vec![Effect::Nop]),
         Mnemonic::Mov => lift_mov(operands),
@@ -311,6 +319,234 @@ fn xmm_slice(register: Register, bits: u8) -> RegisterSlice {
         root: format!("xmm{}", register.number()).into(),
         low_bit: 0,
         bits,
+    }
+}
+
+/// The x87 floating-point stack (IR schema 63) and SAHF, which the
+/// `fnstsw ax` / `sahf` compare pattern needs. One [`Effect::X87`] per
+/// instruction; the environment and state save/restore forms
+/// (FLDENV/FNSTENV/FRSTOR/FNSAVE/FXSAVE), the BCD forms (FBLD/FBSTP),
+/// LAHF (whose `Effect::X86LoadAh` names the x86-64 accumulator root)
+/// and the undocumented alias encodings iced names with an opcode
+/// suffix stay opaque, as do the Cyrix forms. Memory operands keep the
+/// 32-bit effective address and segment rules of the integer lift.
+fn lift_x87(operands: Operands<'_>) -> Option<Vec<Effect>> {
+    use Code::*;
+    use X87Op::*;
+    let instruction = operands.instruction;
+    if instruction.encoding() != iced_x86::EncodingKind::Legacy {
+        return None;
+    }
+    // FWAIT and FNOP check for a pending unmasked exception and
+    // otherwise change no state; the trap is outside the successful
+    // path, as for the arithmetic forms.
+    if matches!(instruction.code(), Wait | Fnop) {
+        return Some(vec![Effect::Nop]);
+    }
+    if instruction.code() == Sahf {
+        return Some(vec![Effect::Flags {
+            op: BinaryOp::Or,
+            rule: FlagRule::X86StoreAh,
+            left: read(Location::Register {
+                slice: register_slice(Register::AH)?,
+            }),
+            right: Value::Constant { value: 0, bits: 8 },
+            bits: 8,
+        }]);
+    }
+    let memory = |bits: u16| -> Option<Box<Value>> {
+        (instruction.op0_kind() == OpKind::Memory)
+            .then(|| {
+                operands
+                    .location_bits(0, bits)
+                    .map(|location| Box::new(read(location)))
+            })
+            .flatten()
+    };
+    let destination = |bits: u16| -> Option<Location> {
+        (instruction.op0_kind() == OpKind::Memory)
+            .then(|| operands.location_bits(0, bits))
+            .flatten()
+    };
+    // The st(i) an encoding names: the operand that is not st(0), or
+    // st(0) itself for `fld st(0)` and its kin.
+    let register = (0..instruction.op_count())
+        .filter(|&operand| instruction.op_kind(operand) == OpKind::Register)
+        .filter_map(|operand| st_index(instruction.op_register(operand)))
+        .max();
+    let effect = |op: X87Op,
+                  bits: u16,
+                  register: Option<u8>,
+                  pops: u8,
+                  source: Option<Box<Value>>,
+                  destination: Option<Location>| {
+        vec![Effect::X87 {
+            op,
+            bits,
+            register,
+            pops,
+            source,
+            destination,
+        }]
+    };
+    let load = |op: X87Op, bits: u16| Some(effect(op, bits, None, 0, Some(memory(bits)?), None));
+    let store = |op: X87Op, bits: u16, pops: u8| {
+        Some(effect(op, bits, None, pops, None, Some(destination(bits)?)))
+    };
+    let stack = |op: X87Op, pops: u8| Some(effect(op, 80, None, pops, None, None));
+    let named = |op: X87Op, pops: u8| Some(effect(op, 80, Some(register?), pops, None, None));
+    // An arithmetic or compare form whose source is memory or st(i).
+    let binary = |op: X87Op, bits: u16, pops: u8| -> Option<Vec<Effect>> {
+        if instruction.op0_kind() == OpKind::Memory {
+            Some(effect(op, bits, None, pops, Some(memory(bits)?), None))
+        } else {
+            Some(effect(op, 80, Some(register?), pops, None, None))
+        }
+    };
+    match instruction.code() {
+        Fld_m32fp => load(Load, 32),
+        Fld_m64fp => load(Load, 64),
+        Fld_m80fp => load(Load, 80),
+        Fild_m16int => load(LoadInteger, 16),
+        Fild_m32int => load(LoadInteger, 32),
+        Fild_m64int => load(LoadInteger, 64),
+        Fld_sti => named(LoadRegister, 0),
+        Fld1 => stack(LoadOne, 0),
+        Fldz => stack(LoadZero, 0),
+        Fldpi => stack(LoadPi, 0),
+        Fldl2t => stack(LoadLog2Ten, 0),
+        Fldl2e => stack(LoadLog2E, 0),
+        Fldlg2 => stack(LoadLog10Two, 0),
+        Fldln2 => stack(LoadLnTwo, 0),
+        Fst_m32fp => store(Store, 32, 0),
+        Fst_m64fp => store(Store, 64, 0),
+        Fstp_m32fp => store(Store, 32, 1),
+        Fstp_m64fp => store(Store, 64, 1),
+        Fstp_m80fp => store(Store, 80, 1),
+        Fst_sti => named(Store, 0),
+        Fstp_sti => named(Store, 1),
+        Fist_m16int => store(StoreInteger, 16, 0),
+        Fist_m32int => store(StoreInteger, 32, 0),
+        Fistp_m16int => store(StoreInteger, 16, 1),
+        Fistp_m32int => store(StoreInteger, 32, 1),
+        Fistp_m64int => store(StoreInteger, 64, 1),
+        Fisttp_m16int => store(StoreIntegerTruncate, 16, 1),
+        Fisttp_m32int => store(StoreIntegerTruncate, 32, 1),
+        Fisttp_m64int => store(StoreIntegerTruncate, 64, 1),
+        Fxch_st0_sti => named(Exchange, 0),
+        Ffree_sti => named(Free, 0),
+        Ffreep_sti => named(FreePop, 1),
+        Fadd_m32fp | Fadd_st0_sti => binary(Add, 32, 0),
+        Fadd_m64fp => binary(Add, 64, 0),
+        Fsub_m32fp | Fsub_st0_sti => binary(Subtract, 32, 0),
+        Fsub_m64fp => binary(Subtract, 64, 0),
+        Fsubr_m32fp | Fsubr_st0_sti => binary(SubtractReverse, 32, 0),
+        Fsubr_m64fp => binary(SubtractReverse, 64, 0),
+        Fmul_m32fp | Fmul_st0_sti => binary(Multiply, 32, 0),
+        Fmul_m64fp => binary(Multiply, 64, 0),
+        Fdiv_m32fp | Fdiv_st0_sti => binary(Divide, 32, 0),
+        Fdiv_m64fp => binary(Divide, 64, 0),
+        Fdivr_m32fp | Fdivr_st0_sti => binary(DivideReverse, 32, 0),
+        Fdivr_m64fp => binary(DivideReverse, 64, 0),
+        Fiadd_m16int => load(AddInteger, 16),
+        Fiadd_m32int => load(AddInteger, 32),
+        Fisub_m16int => load(SubtractInteger, 16),
+        Fisub_m32int => load(SubtractInteger, 32),
+        Fisubr_m16int => load(SubtractReverseInteger, 16),
+        Fisubr_m32int => load(SubtractReverseInteger, 32),
+        Fimul_m16int => load(MultiplyInteger, 16),
+        Fimul_m32int => load(MultiplyInteger, 32),
+        Fidiv_m16int => load(DivideInteger, 16),
+        Fidiv_m32int => load(DivideInteger, 32),
+        Fidivr_m16int => load(DivideReverseInteger, 16),
+        Fidivr_m32int => load(DivideReverseInteger, 32),
+        Fadd_sti_st0 => named(AddTo, 0),
+        Faddp_sti_st0 => named(AddTo, 1),
+        Fsub_sti_st0 => named(SubtractTo, 0),
+        Fsubp_sti_st0 => named(SubtractTo, 1),
+        Fsubr_sti_st0 => named(SubtractReverseTo, 0),
+        Fsubrp_sti_st0 => named(SubtractReverseTo, 1),
+        Fmul_sti_st0 => named(MultiplyTo, 0),
+        Fmulp_sti_st0 => named(MultiplyTo, 1),
+        Fdiv_sti_st0 => named(DivideTo, 0),
+        Fdivp_sti_st0 => named(DivideTo, 1),
+        Fdivr_sti_st0 => named(DivideReverseTo, 0),
+        Fdivrp_sti_st0 => named(DivideReverseTo, 1),
+        Fcom_m32fp | Fcom_st0_sti => binary(Compare, 32, 0),
+        Fcom_m64fp => binary(Compare, 64, 0),
+        Fcomp_m32fp | Fcomp_st0_sti => binary(Compare, 32, 1),
+        Fcomp_m64fp => binary(Compare, 64, 1),
+        Fucom_st0_sti => named(CompareUnordered, 0),
+        Fucomp_st0_sti => named(CompareUnordered, 1),
+        Ficom_m16int => Some(effect(CompareInteger, 16, None, 0, Some(memory(16)?), None)),
+        Ficom_m32int => Some(effect(CompareInteger, 32, None, 0, Some(memory(32)?), None)),
+        Ficomp_m16int => Some(effect(CompareInteger, 16, None, 1, Some(memory(16)?), None)),
+        Ficomp_m32int => Some(effect(CompareInteger, 32, None, 1, Some(memory(32)?), None)),
+        Fcomi_st0_sti => named(CompareEflags, 0),
+        Fcomip_st0_sti => named(CompareEflags, 1),
+        Fucomi_st0_sti => named(CompareEflagsUnordered, 0),
+        Fucomip_st0_sti => named(CompareEflagsUnordered, 1),
+        Fcompp => Some(effect(ComparePopTwice, 80, Some(1), 2, None, None)),
+        Fucompp => Some(effect(CompareUnorderedPopTwice, 80, Some(1), 2, None, None)),
+        Ftst => stack(CompareZero, 0),
+        Fxam => stack(Examine, 0),
+        Fchs => stack(Negate, 0),
+        Fabs => stack(Absolute, 0),
+        Fsqrt => stack(SquareRoot, 0),
+        Fcmovb_st0_sti => named(MoveIfBelow, 0),
+        Fcmove_st0_sti => named(MoveIfEqual, 0),
+        Fcmovbe_st0_sti => named(MoveIfBelowOrEqual, 0),
+        Fcmovu_st0_sti => named(MoveIfUnordered, 0),
+        Fcmovnb_st0_sti => named(MoveIfNotBelow, 0),
+        Fcmovne_st0_sti => named(MoveIfNotEqual, 0),
+        Fcmovnbe_st0_sti => named(MoveIfNotBelowOrEqual, 0),
+        Fcmovnu_st0_sti => named(MoveIfNotUnordered, 0),
+        Fsin => stack(Sine, 0),
+        Fcos => stack(Cosine, 0),
+        Fsincos => stack(SineCosine, 0),
+        Fptan => stack(Tangent, 0),
+        Fpatan => stack(Arctangent, 1),
+        Fyl2x => stack(YLog2X, 1),
+        Fyl2xp1 => stack(YLog2XPlus1, 1),
+        F2xm1 => stack(TwoToXMinus1, 0),
+        Fprem => stack(PartialRemainder, 0),
+        Fprem1 => stack(PartialRemainder1, 0),
+        Fscale => stack(Scale, 0),
+        Frndint => stack(RoundToInteger, 0),
+        Fxtract => stack(Extract, 0),
+        Fldcw_m2byte => load(LoadControl, 16),
+        Fnstcw_m2byte | Fstcw_m2byte => store(StoreControl, 16, 0),
+        Fnstsw_m2byte | Fstsw_m2byte => store(StoreStatus, 16, 0),
+        Fnstsw_AX | Fstsw_AX => Some(effect(
+            StoreStatus,
+            16,
+            None,
+            0,
+            None,
+            Some(Location::Register {
+                slice: register_slice(Register::AX)?,
+            }),
+        )),
+        Fnclex | Fclex => stack(ClearExceptions, 0),
+        Fninit | Finit => stack(Initialize, 0),
+        Fincstp => stack(IncrementStackPointer, 0),
+        Fdecstp => stack(DecrementStackPointer, 0),
+        _ => None,
+    }
+}
+
+/// The index of an x87 stack register operand, `st(i)`.
+fn st_index(register: Register) -> Option<u8> {
+    match register {
+        Register::ST0 => Some(0),
+        Register::ST1 => Some(1),
+        Register::ST2 => Some(2),
+        Register::ST3 => Some(3),
+        Register::ST4 => Some(4),
+        Register::ST5 => Some(5),
+        Register::ST6 => Some(6),
+        Register::ST7 => Some(7),
+        _ => None,
     }
 }
 
@@ -1236,5 +1472,264 @@ mod tests {
             let instruction = lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION);
             assert_eq!(instruction.status, LiftStatus::Opaque, "{bytes}");
         }
+    }
+    /// The x87 forms of IR schema 63, by encoding: the operation, the
+    /// operand width, the st(i) named and the pops. Every one is opaque
+    /// at schema 62, which is what selects row 87 for a graph with one.
+    #[test]
+    fn x87_stack_lifts_at_schema_63_and_stays_opaque_before_it() {
+        use X87Op::*;
+        for (bytes, op, bits, register, pops) in [
+            ("d900", Load, 32, None, 0),                        // fld dword ptr [eax]
+            ("dd00", Load, 64, None, 0),                        // fld qword ptr [eax]
+            ("db28", Load, 80, None, 0),                        // fld tbyte ptr [eax]
+            ("df00", LoadInteger, 16, None, 0),                 // fild word ptr [eax]
+            ("db00", LoadInteger, 32, None, 0),                 // fild dword ptr [eax]
+            ("df28", LoadInteger, 64, None, 0),                 // fild qword ptr [eax]
+            ("d9c1", LoadRegister, 80, Some(1), 0),             // fld st(1)
+            ("d9e8", LoadOne, 80, None, 0),                     // fld1
+            ("d9ee", LoadZero, 80, None, 0),                    // fldz
+            ("d9eb", LoadPi, 80, None, 0),                      // fldpi
+            ("d9e9", LoadLog2Ten, 80, None, 0),                 // fldl2t
+            ("d9ea", LoadLog2E, 80, None, 0),                   // fldl2e
+            ("d9ec", LoadLog10Two, 80, None, 0),                // fldlg2
+            ("d9ed", LoadLnTwo, 80, None, 0),                   // fldln2
+            ("d910", Store, 32, None, 0),                       // fst dword ptr [eax]
+            ("dd10", Store, 64, None, 0),                       // fst qword ptr [eax]
+            ("d918", Store, 32, None, 1),                       // fstp dword ptr [eax]
+            ("dd18", Store, 64, None, 1),                       // fstp qword ptr [eax]
+            ("db38", Store, 80, None, 1),                       // fstp tbyte ptr [eax]
+            ("ddd1", Store, 80, Some(1), 0),                    // fst st(1)
+            ("ddd9", Store, 80, Some(1), 1),                    // fstp st(1)
+            ("db10", StoreInteger, 32, None, 0),                // fist dword ptr [eax]
+            ("df18", StoreInteger, 16, None, 1),                // fistp word ptr [eax]
+            ("db18", StoreInteger, 32, None, 1),                // fistp dword ptr [eax]
+            ("df38", StoreInteger, 64, None, 1),                // fistp qword ptr [eax]
+            ("db08", StoreIntegerTruncate, 32, None, 1),        // fisttp dword ptr [eax]
+            ("d9c9", Exchange, 80, Some(1), 0),                 // fxch st(1)
+            ("ddc1", Free, 80, Some(1), 0),                     // ffree st(1)
+            ("dfc1", FreePop, 80, Some(1), 1),                  // ffreep st(1)
+            ("d800", Add, 32, None, 0),                         // fadd dword ptr [eax]
+            ("dc00", Add, 64, None, 0),                         // fadd qword ptr [eax]
+            ("d8c1", Add, 80, Some(1), 0),                      // fadd st(0), st(1)
+            ("dcc1", AddTo, 80, Some(1), 0),                    // fadd st(1), st(0)
+            ("dec1", AddTo, 80, Some(1), 1),                    // faddp st(1)
+            ("d820", Subtract, 32, None, 0),                    // fsub dword ptr [eax]
+            ("d828", SubtractReverse, 32, None, 0),             // fsubr dword ptr [eax]
+            ("dee9", SubtractReverseTo, 80, Some(1), 1),        // fsubrp st(1)
+            ("d808", Multiply, 32, None, 0),                    // fmul dword ptr [eax]
+            ("dec9", MultiplyTo, 80, Some(1), 1),               // fmulp st(1)
+            ("d830", Divide, 32, None, 0),                      // fdiv dword ptr [eax]
+            ("d838", DivideReverse, 32, None, 0),               // fdivr dword ptr [eax]
+            ("dcf9", DivideReverseTo, 80, Some(1), 0),          // fdivr st(1), st(0)
+            ("da00", AddInteger, 32, None, 0),                  // fiadd dword ptr [eax]
+            ("de28", SubtractReverseInteger, 16, None, 0),      // fisubr word ptr [eax]
+            ("d810", Compare, 32, None, 0),                     // fcom dword ptr [eax]
+            ("dc18", Compare, 64, None, 1),                     // fcomp qword ptr [eax]
+            ("dde1", CompareUnordered, 80, Some(1), 0),         // fucom st(1)
+            ("dde9", CompareUnordered, 80, Some(1), 1),         // fucomp st(1)
+            ("da10", CompareInteger, 32, None, 0),              // ficom dword ptr [eax]
+            ("da18", CompareInteger, 32, None, 1),              // ficomp dword ptr [eax]
+            ("dbf1", CompareEflags, 80, Some(1), 0),            // fcomi st(0), st(1)
+            ("dff1", CompareEflags, 80, Some(1), 1),            // fcomip st(0), st(1)
+            ("dbe9", CompareEflagsUnordered, 80, Some(1), 0),   // fucomi st(0), st(1)
+            ("dfe9", CompareEflagsUnordered, 80, Some(1), 1),   // fucomip st(0), st(1)
+            ("ded9", ComparePopTwice, 80, Some(1), 2),          // fcompp
+            ("dae9", CompareUnorderedPopTwice, 80, Some(1), 2), // fucompp
+            ("d9e4", CompareZero, 80, None, 0),                 // ftst
+            ("d9e5", Examine, 80, None, 0),                     // fxam
+            ("d9e0", Negate, 80, None, 0),                      // fchs
+            ("d9e1", Absolute, 80, None, 0),                    // fabs
+            ("d9fa", SquareRoot, 80, None, 0),                  // fsqrt
+            ("dac1", MoveIfBelow, 80, Some(1), 0),              // fcmovb st(0), st(1)
+            ("dbc9", MoveIfNotEqual, 80, Some(1), 0),           // fcmovne st(0), st(1)
+            ("d9fe", Sine, 80, None, 0),                        // fsin
+            ("d9ff", Cosine, 80, None, 0),                      // fcos
+            ("d9fb", SineCosine, 80, None, 0),                  // fsincos
+            ("d9f2", Tangent, 80, None, 0),                     // fptan
+            ("d9f3", Arctangent, 80, None, 1),                  // fpatan
+            ("d9f1", YLog2X, 80, None, 1),                      // fyl2x
+            ("d9f9", YLog2XPlus1, 80, None, 1),                 // fyl2xp1
+            ("d9f0", TwoToXMinus1, 80, None, 0),                // f2xm1
+            ("d9f8", PartialRemainder, 80, None, 0),            // fprem
+            ("d9f5", PartialRemainder1, 80, None, 0),           // fprem1
+            ("d9fd", Scale, 80, None, 0),                       // fscale
+            ("d9fc", RoundToInteger, 80, None, 0),              // frndint
+            ("d9f4", Extract, 80, None, 0),                     // fxtract
+            ("d928", LoadControl, 16, None, 0),                 // fldcw word ptr [eax]
+            ("d938", StoreControl, 16, None, 0),                // fnstcw word ptr [eax]
+            ("dd38", StoreStatus, 16, None, 0),                 // fnstsw word ptr [eax]
+            ("dfe0", StoreStatus, 16, None, 0),                 // fnstsw ax
+            ("dbe2", ClearExceptions, 80, None, 0),             // fnclex
+            ("dbe3", Initialize, 80, None, 0),                  // fninit
+            ("d9f7", IncrementStackPointer, 80, None, 0),       // fincstp
+            ("d9f6", DecrementStackPointer, 80, None, 0),       // fdecstp
+        ] {
+            let instruction = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION);
+            assert_eq!(instruction.status, LiftStatus::Exact, "{bytes}");
+            assert!(
+                matches!(
+                    instruction.effects.as_slice(),
+                    [Effect::X87 {
+                        op: got,
+                        bits: width,
+                        register: index,
+                        pops: count,
+                        ..
+                    }] if *got == op && *width == bits && *index == register && *count == pops
+                ),
+                "{bytes}: {:?}",
+                instruction.effects
+            );
+            let old = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION - 1);
+            assert_eq!(old.status, LiftStatus::Opaque, "{bytes}");
+        }
+        // FWAIT and FNOP change no state on the successful path; SAHF
+        // writes the flags from AH, as the x86-64 lift models it.
+        for bytes in ["9b", "d9d0"] {
+            let instruction = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION);
+            assert_eq!(instruction.effects, [Effect::Nop], "{bytes}");
+            let old = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION - 1);
+            assert_eq!(old.status, LiftStatus::Opaque, "{bytes}");
+        }
+        let sahf = lift_hex_for_schema("9e", I386_X87_IR_SCHEMA_VERSION);
+        assert!(matches!(
+            sahf.effects.as_slice(),
+            [Effect::Flags {
+                rule: FlagRule::X86StoreAh,
+                bits: 8,
+                ..
+            }]
+        ));
+        assert_eq!(
+            lift_hex_for_schema("9e", I386_X87_IR_SCHEMA_VERSION - 1).status,
+            LiftStatus::Opaque
+        );
+        // The environment, BCD and alias forms stay opaque.
+        for bytes in [
+            "d920", // fldenv [eax]
+            "d930", // fnstenv [eax]
+            "dd20", // frstor [eax]
+            "dd30", // fnsave [eax]
+            "df20", // fbld tbyte ptr [eax]
+            "df30", // fbstp tbyte ptr [eax]
+            "dcd1", // the undocumented fcom alias encoding
+            "9f",   // lahf: its effect names the x86-64 accumulator root
+        ] {
+            let instruction = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION);
+            assert_eq!(instruction.status, LiftStatus::Opaque, "{bytes}");
+        }
+    }
+
+    /// A push and the pop that balances it: the depth a sequence
+    /// leaves is the pushes less the pops its effects record.
+    #[test]
+    fn x87_pushes_and_pops_balance() {
+        use X87Op::*;
+        let depth = |sequence: &[&str]| -> i32 {
+            sequence
+                .iter()
+                .map(|bytes| {
+                    let instruction = lift_hex_for_schema(bytes, I386_X87_IR_SCHEMA_VERSION);
+                    let [Effect::X87 { op, pops, .. }] = instruction.effects.as_slice() else {
+                        panic!("{bytes}: {:?}", instruction.effects);
+                    };
+                    let pushes = i32::from(matches!(
+                        op,
+                        Load | LoadInteger
+                            | LoadRegister
+                            | LoadOne
+                            | LoadZero
+                            | LoadPi
+                            | LoadLog2Ten
+                            | LoadLog2E
+                            | LoadLog10Two
+                            | LoadLnTwo
+                            | SineCosine
+                            | Tangent
+                            | Extract
+                    ));
+                    pushes - i32::from(*pops)
+                })
+                .sum()
+        };
+        // fld a; fld b; faddp; fstp [ecx]: a + b stored, stack as found.
+        assert_eq!(depth(&["d900", "d901", "dec1", "d919"]), 0);
+        // fld1; fchs; fstp st(0).
+        assert_eq!(depth(&["d9e8", "d9e0", "ddd8"]), 0);
+        // fld a; fld b; fcompp.
+        assert_eq!(depth(&["d900", "d901", "ded9"]), 0);
+        // A lone load leaves its value for the caller, as a float
+        // return does.
+        assert_eq!(depth(&["dd00"]), 1);
+    }
+
+    /// The memory operand of a load and a store round-trips through
+    /// the effect: `fld dword ptr [eax]` reads 32 bits at EAX and
+    /// `fstp dword ptr [ecx]` writes them at ECX.
+    #[test]
+    fn x87_load_and_store_name_their_memory() {
+        let load = lift_hex_for_schema("d900", I386_X87_IR_SCHEMA_VERSION);
+        let [
+            Effect::X87 {
+                source: Some(source),
+                destination: None,
+                ..
+            },
+        ] = load.effects.as_slice()
+        else {
+            panic!("unexpected load: {:?}", load.effects);
+        };
+        let Value::Read { location } = source.as_ref() else {
+            panic!("unexpected source: {source:?}");
+        };
+        let Location::Memory { address, bits: 32 } = location.as_ref() else {
+            panic!("unexpected operand: {location:?}");
+        };
+        assert_eq!(
+            address.base.as_ref().map(|reg| reg.root.as_str()),
+            Some("eax")
+        );
+        let store = lift_hex_for_schema("d919", I386_X87_IR_SCHEMA_VERSION);
+        let [
+            Effect::X87 {
+                source: None,
+                destination: Some(Location::Memory { address, bits: 32 }),
+                ..
+            },
+        ] = store.effects.as_slice()
+        else {
+            panic!("unexpected store: {:?}", store.effects);
+        };
+        assert_eq!(
+            address.base.as_ref().map(|reg| reg.root.as_str()),
+            Some("ecx")
+        );
+        // fnstsw ax writes the low word of EAX, keeping the rest.
+        let status = lift_hex_for_schema("dfe0", I386_X87_IR_SCHEMA_VERSION);
+        assert!(matches!(
+            status.effects.as_slice(),
+            [Effect::X87 {
+                destination: Some(Location::Register { slice }),
+                ..
+            }] if slice.root == "eax" && slice.low_bit == 0 && slice.bits == 16
+        ));
+    }
+
+    /// The stored form of an x87 effect: the operation by name, and
+    /// the fields at their defaults (no st(i), no pops) left out, so
+    /// a reader of an older schema never sees a field it cannot name.
+    #[test]
+    fn x87_effect_serializes_without_its_default_fields() {
+        let load = lift_hex_for_schema("d900", I386_X87_IR_SCHEMA_VERSION);
+        let json = serde_json::to_value(&load.effects[0]).unwrap();
+        assert_eq!(json["kind"], "x87");
+        assert_eq!(json["op"], "load");
+        assert_eq!(json["bits"], 32);
+        assert!(json.get("register").is_none(), "{json}");
+        assert!(json.get("pops").is_none(), "{json}");
+        assert!(json.get("destination").is_none(), "{json}");
+        let round: Effect = serde_json::from_value(json).unwrap();
+        assert_eq!(round, load.effects[0]);
     }
 }

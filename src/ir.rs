@@ -64,14 +64,15 @@ pub(crate) use zword_core::schema::{
     ARM32_WIDE_IR_SCHEMA_VERSION, BITFIELD_IR_SCHEMA_VERSION, GO_CALL_IR_SCHEMA_VERSION,
     I386_ABI_IR_SCHEMA_VERSION, I386_GO_CALL_IR_SCHEMA_VERSION, I386_INTEGER_IR_SCHEMA_VERSION,
     I386_IR_SCHEMA_VERSION, I386_SEGMENT_IR_SCHEMA_VERSION, I386_SSE_SCALAR_IR_SCHEMA_VERSION,
-    LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION, MIPS_I_IR_SCHEMA_VERSION,
-    MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION,
+    I386_X87_IR_SCHEMA_VERSION, LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION,
+    MIPS_I_IR_SCHEMA_VERSION, MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION,
     PACKED_INTEGER_IR_SCHEMA_VERSION, PE_IMPORT_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION,
     PREVIOUS_IR_SCHEMA_VERSION, R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION,
     R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION, R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION,
     RETURN_IR_SCHEMA_VERSION, SPU_LOCAL_STORE_IR_SCHEMA_VERSION, THUMB_IT_IR_SCHEMA_VERSION,
     VECTOR_IR_SCHEMA_VERSION, WIDE_INTEGER_IR_SCHEMA_VERSION, X86_CORE_IR_SCHEMA_VERSION,
-    X86_PACKED_CONVERT_IR_SCHEMA_VERSION, X86_VEX_EXTRACT_IR_SCHEMA_VERSION, supports_schema,
+    X86_PACKED_CONVERT_IR_SCHEMA_VERSION, X86_VEX_EXTRACT_IR_SCHEMA_VERSION, X87_CONTROL,
+    X87_STACK, X87_STATUS, supports_schema,
 };
 pub use zword_core::schema::{IR_SCHEMA_VERSION, NATIVE_IR_SCHEMA_VERSION};
 
@@ -2353,6 +2354,466 @@ impl X86FloatOp {
     }
 }
 
+/// An x87 floating-point operation ([`Effect::X87`], IR schema 63), as
+/// the Intel SDM defines its instruction. `st0` is the top of the x87
+/// register stack and `st(i)` the register `i` below it; the stack
+/// itself is the pseudo-register [`X87_STACK`], so an operation that
+/// pushes or pops rewrites that whole state rather than naming the
+/// physical register TOP moves to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum X87Op {
+    /// FLD m32fp/m64fp/m80fp: push the memory value, widened exactly to
+    /// the 80-bit extended format. A signaling NaN is quieted.
+    Load,
+    /// FILD m16int/m32int/m64int: push the signed integer, converted
+    /// exactly (a 64-bit integer fits the 64-bit significand).
+    LoadInteger,
+    /// FLD ST(i): push a copy of ST(i).
+    LoadRegister,
+    /// FLD1: push +1.0.
+    LoadOne,
+    /// FLDZ: push +0.0.
+    LoadZero,
+    /// FLDPI: push pi, rounded to the extended format.
+    LoadPi,
+    /// FLDL2T: push log2(10).
+    LoadLog2Ten,
+    /// FLDL2E: push log2(e).
+    LoadLog2E,
+    /// FLDLG2: push log10(2).
+    LoadLog10Two,
+    /// FLDLN2: push ln(2).
+    LoadLnTwo,
+    /// FST/FSTP: store ST(0) to memory (rounded to the destination
+    /// format under the control word) or to ST(i), popping if `pops`.
+    Store,
+    /// FIST/FISTP: store ST(0) as a signed integer, rounded by the
+    /// control word's rounding mode; the integer indefinite value (the
+    /// sign bit alone) when it does not fit or ST(0) is a NaN.
+    StoreInteger,
+    /// FISTTP: as `StoreInteger`, truncated toward zero whatever the
+    /// rounding mode. Always pops.
+    StoreIntegerTruncate,
+    /// FXCH ST(i): exchange ST(0) and ST(i).
+    Exchange,
+    /// FFREE ST(i): tag ST(i) empty; TOP does not move.
+    Free,
+    /// FFREEP ST(i): as `Free`, then pop.
+    FreePop,
+    /// FADD: ST(0) += the source (memory or ST(i)).
+    Add,
+    /// FSUB: ST(0) -= the source.
+    Subtract,
+    /// FSUBR: ST(0) = the source - ST(0).
+    SubtractReverse,
+    /// FMUL: ST(0) *= the source.
+    Multiply,
+    /// FDIV: ST(0) /= the source.
+    Divide,
+    /// FDIVR: ST(0) = the source / ST(0).
+    DivideReverse,
+    /// FIADD: ST(0) += the signed integer in memory.
+    AddInteger,
+    /// FISUB: ST(0) -= the signed integer in memory.
+    SubtractInteger,
+    /// FISUBR: ST(0) = the signed integer in memory - ST(0).
+    SubtractReverseInteger,
+    /// FIMUL: ST(0) *= the signed integer in memory.
+    MultiplyInteger,
+    /// FIDIV: ST(0) /= the signed integer in memory.
+    DivideInteger,
+    /// FIDIVR: ST(0) = the signed integer in memory / ST(0).
+    DivideReverseInteger,
+    /// FADD ST(i), ST(0) and FADDP: ST(i) += ST(0), popping if `pops`.
+    AddTo,
+    /// FSUB ST(i), ST(0) and FSUBP: ST(i) -= ST(0).
+    SubtractTo,
+    /// FSUBR ST(i), ST(0) and FSUBRP: ST(i) = ST(0) - ST(i).
+    SubtractReverseTo,
+    /// FMUL ST(i), ST(0) and FMULP: ST(i) *= ST(0).
+    MultiplyTo,
+    /// FDIV ST(i), ST(0) and FDIVP: ST(i) /= ST(0).
+    DivideTo,
+    /// FDIVR ST(i), ST(0) and FDIVRP: ST(i) = ST(0) / ST(i).
+    DivideReverseTo,
+    /// FCOM/FCOMP: compare ST(0) with the source, setting the status
+    /// word's C3/C2/C0 (all three set when unordered); invalid for any
+    /// NaN. Pops if `pops`.
+    Compare,
+    /// FUCOM/FUCOMP: as `Compare`, invalid only for a signaling NaN.
+    CompareUnordered,
+    /// FICOM/FICOMP: compare ST(0) with the signed integer in memory.
+    CompareInteger,
+    /// FCOMI/FCOMIP ST(0), ST(i): compare, setting EFLAGS ZF/PF/CF
+    /// (all three set when unordered) and clearing OF/SF/AF; invalid
+    /// for any NaN. Pops if `pops`.
+    CompareEflags,
+    /// FUCOMI/FUCOMIP: as `CompareEflags`, invalid only for a
+    /// signaling NaN.
+    CompareEflagsUnordered,
+    /// FCOMPP: compare ST(0) with ST(1), then pop twice.
+    ComparePopTwice,
+    /// FUCOMPP: as `ComparePopTwice`, invalid only for a signaling NaN.
+    CompareUnorderedPopTwice,
+    /// FTST: compare ST(0) with +0.0, as `Compare`.
+    CompareZero,
+    /// FXAM: set the status word's C3/C2/C0 from the class of ST(0)
+    /// (unsupported, NaN, normal, infinity, zero, empty or denormal)
+    /// and C1 from its sign.
+    Examine,
+    /// FCHS: ST(0) = -ST(0).
+    Negate,
+    /// FABS: ST(0) = |ST(0)|.
+    Absolute,
+    /// FSQRT: ST(0) = sqrt(ST(0)), rounded under the control word.
+    SquareRoot,
+    /// FCMOVB ST(0), ST(i): ST(0) = ST(i) when CF is set.
+    MoveIfBelow,
+    /// FCMOVE: ST(0) = ST(i) when ZF is set.
+    MoveIfEqual,
+    /// FCMOVBE: ST(0) = ST(i) when CF or ZF is set.
+    MoveIfBelowOrEqual,
+    /// FCMOVU: ST(0) = ST(i) when PF is set.
+    MoveIfUnordered,
+    /// FCMOVNB: ST(0) = ST(i) when CF is clear.
+    MoveIfNotBelow,
+    /// FCMOVNE: ST(0) = ST(i) when ZF is clear.
+    MoveIfNotEqual,
+    /// FCMOVNBE: ST(0) = ST(i) when CF and ZF are clear.
+    MoveIfNotBelowOrEqual,
+    /// FCMOVNU: ST(0) = ST(i) when PF is clear.
+    MoveIfNotUnordered,
+    /// FSIN: ST(0) = sin(ST(0)).
+    Sine,
+    /// FCOS: ST(0) = cos(ST(0)).
+    Cosine,
+    /// FSINCOS: ST(0) = sin(ST(0)), then push cos of the original.
+    SineCosine,
+    /// FPTAN: ST(0) = tan(ST(0)), then push +1.0.
+    Tangent,
+    /// FPATAN: ST(1) = atan2(ST(1), ST(0)), then pop.
+    Arctangent,
+    /// FYL2X: ST(1) = ST(1) * log2(ST(0)), then pop.
+    YLog2X,
+    /// FYL2XP1: ST(1) = ST(1) * log2(ST(0) + 1), then pop.
+    YLog2XPlus1,
+    /// F2XM1: ST(0) = 2^ST(0) - 1.
+    TwoToXMinus1,
+    /// FPREM: ST(0) = the IEEE remainder of ST(0) / ST(1), with the
+    /// quotient's low bits in C3/C1/C0; C2 set while the reduction is
+    /// incomplete.
+    PartialRemainder,
+    /// FPREM1: as `PartialRemainder`, the IEEE 754 remainder.
+    PartialRemainder1,
+    /// FSCALE: ST(0) *= 2^trunc(ST(1)).
+    Scale,
+    /// FRNDINT: ST(0) rounded to an integer by the control word's
+    /// rounding mode.
+    RoundToInteger,
+    /// FXTRACT: ST(0) = the significand of ST(0), then push its
+    /// exponent as a floating-point value.
+    Extract,
+    /// FLDCW m16: load the control word from memory.
+    LoadControl,
+    /// FNSTCW/FSTCW m16: store the control word to memory.
+    StoreControl,
+    /// FNSTSW/FSTSW m16 or AX: store the status word.
+    StoreStatus,
+    /// FNCLEX/FCLEX: clear the status word's exception flags and the
+    /// busy bit.
+    ClearExceptions,
+    /// FNINIT/FINIT: reset the stack to empty, the control word to
+    /// 0x037f and the status word to zero.
+    Initialize,
+    /// FINCSTP: TOP += 1 (mod 8), tags unchanged.
+    IncrementStackPointer,
+    /// FDECSTP: TOP -= 1 (mod 8), tags unchanged.
+    DecrementStackPointer,
+}
+
+impl X87Op {
+    /// Whether the operation reads the control word: its rounding or
+    /// precision control shapes the result, or its exception masks
+    /// decide whether an exception it may raise is taken (FXCH of an
+    /// empty register raises the invalid-operation exception). The
+    /// tag-only forms and the conditional moves do not.
+    pub(crate) fn reads_control(self) -> bool {
+        !matches!(
+            self,
+            Self::Free
+                | Self::FreePop
+                | Self::MoveIfBelow
+                | Self::MoveIfEqual
+                | Self::MoveIfBelowOrEqual
+                | Self::MoveIfUnordered
+                | Self::MoveIfNotBelow
+                | Self::MoveIfNotEqual
+                | Self::MoveIfNotBelowOrEqual
+                | Self::MoveIfNotUnordered
+                | Self::LoadControl
+                | Self::StoreControl
+                | Self::StoreStatus
+                | Self::ClearExceptions
+                | Self::Initialize
+                | Self::IncrementStackPointer
+                | Self::DecrementStackPointer
+        )
+    }
+
+    /// Whether the operation writes the stack state: it pushes, pops
+    /// (`pops` above zero), or rewrites a register or tag in place
+    /// (`register` names the ST(i) a store writes). A comparison or a
+    /// store to memory that does not pop leaves it as it was.
+    pub(crate) fn writes_stack(self, pops: u8, register: Option<u8>) -> bool {
+        pops > 0
+            || (self == Self::Store && register.is_some())
+            || !matches!(
+                self,
+                Self::Store
+                    | Self::StoreInteger
+                    | Self::StoreIntegerTruncate
+                    | Self::Compare
+                    | Self::CompareUnordered
+                    | Self::CompareInteger
+                    | Self::CompareEflags
+                    | Self::CompareEflagsUnordered
+                    | Self::CompareZero
+                    | Self::Examine
+                    | Self::LoadControl
+                    | Self::StoreControl
+                    | Self::StoreStatus
+                    | Self::ClearExceptions
+            )
+    }
+
+    /// Whether the operation reads the stack state. Only the control
+    /// and status transfers, clearing exceptions and initializing do
+    /// not: a push reads the stack it pushes onto.
+    pub(crate) fn reads_stack(self) -> bool {
+        !matches!(
+            self,
+            Self::LoadControl
+                | Self::StoreControl
+                | Self::StoreStatus
+                | Self::ClearExceptions
+                | Self::Initialize
+        )
+    }
+
+    /// Whether the operation writes the status word: TOP moves, the
+    /// condition codes are set, or exception flags accumulate. The
+    /// control and status stores and the control load leave it.
+    pub(crate) fn writes_status(self) -> bool {
+        !matches!(
+            self,
+            Self::LoadControl | Self::StoreControl | Self::StoreStatus
+        )
+    }
+
+    /// Whether the operation writes EFLAGS (FCOMI/FUCOMI and pops).
+    pub(crate) fn writes_flags(self) -> bool {
+        matches!(self, Self::CompareEflags | Self::CompareEflagsUnordered)
+    }
+
+    /// Whether the operation reads EFLAGS (FCMOVcc).
+    pub(crate) fn reads_flags(self) -> bool {
+        matches!(
+            self,
+            Self::MoveIfBelow
+                | Self::MoveIfEqual
+                | Self::MoveIfBelowOrEqual
+                | Self::MoveIfUnordered
+                | Self::MoveIfNotBelow
+                | Self::MoveIfNotEqual
+                | Self::MoveIfNotBelowOrEqual
+                | Self::MoveIfNotUnordered
+        )
+    }
+}
+
+/// Whether an [`Effect::X87`] has a shape its documentation allows:
+/// the operand widths and the source, register and destination each
+/// operation takes. A memory source or destination is a read or write
+/// of `bits` bits; `register` is the `st(i)` index, below 8.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn x87_valid(
+    op: X87Op,
+    bits: u16,
+    register: Option<u8>,
+    pops: u8,
+    source: Option<&Value>,
+    destination: Option<&Location>,
+) -> bool {
+    use X87Op::*;
+    if register.is_some_and(|index| index >= 8) || pops > 2 {
+        return false;
+    }
+    let memory_source = matches!(
+        source,
+        Some(Value::Read { location })
+            if matches!(location.as_ref(), Location::Memory { bits: width, .. } if *width == bits)
+    );
+    let memory_destination = matches!(
+        destination,
+        Some(Location::Memory { bits: width, .. }) if *width == bits
+    );
+    let no_operand = source.is_none() && destination.is_none() && register.is_none();
+    match op {
+        Load => {
+            matches!(bits, 32 | 64 | 80)
+                && memory_source
+                && destination.is_none()
+                && register.is_none()
+                && pops == 0
+        }
+        LoadInteger => {
+            matches!(bits, 16 | 32 | 64)
+                && memory_source
+                && destination.is_none()
+                && register.is_none()
+                && pops == 0
+        }
+        LoadRegister | Exchange | Free => {
+            bits == 80
+                && register.is_some()
+                && source.is_none()
+                && destination.is_none()
+                && pops == 0
+        }
+        FreePop => {
+            bits == 80
+                && register.is_some()
+                && source.is_none()
+                && destination.is_none()
+                && pops == 1
+        }
+        LoadOne
+        | LoadZero
+        | LoadPi
+        | LoadLog2Ten
+        | LoadLog2E
+        | LoadLog10Two
+        | LoadLnTwo
+        | CompareZero
+        | Examine
+        | Negate
+        | Absolute
+        | SquareRoot
+        | Sine
+        | Cosine
+        | SineCosine
+        | Tangent
+        | TwoToXMinus1
+        | PartialRemainder
+        | PartialRemainder1
+        | Scale
+        | RoundToInteger
+        | Extract
+        | ClearExceptions
+        | Initialize
+        | IncrementStackPointer
+        | DecrementStackPointer => bits == 80 && no_operand && pops == 0,
+        Arctangent | YLog2X | YLog2XPlus1 => bits == 80 && no_operand && pops == 1,
+        Store => {
+            pops <= 1
+                && source.is_none()
+                && (matches!(bits, 32 | 64) && memory_destination && register.is_none()
+                    // Only FSTP stores the 80-bit format.
+                    || bits == 80 && memory_destination && register.is_none() && pops == 1
+                    || bits == 80 && destination.is_none() && register.is_some())
+        }
+        StoreInteger => {
+            matches!(bits, 16 | 32 | 64)
+                && memory_destination
+                && source.is_none()
+                && register.is_none()
+                // Only FISTP stores a 64-bit integer.
+                && (pops <= 1 && bits != 64 || pops == 1)
+        }
+        StoreIntegerTruncate => {
+            matches!(bits, 16 | 32 | 64)
+                && memory_destination
+                && source.is_none()
+                && register.is_none()
+                && pops == 1
+        }
+        Add | Subtract | SubtractReverse | Multiply | Divide | DivideReverse | Compare
+        | CompareUnordered => {
+            destination.is_none()
+                && (matches!(bits, 32 | 64) && memory_source && register.is_none()
+                    || bits == 80 && source.is_none() && register.is_some())
+                && pops <= u8::from(matches!(op, Compare | CompareUnordered))
+        }
+        AddInteger
+        | SubtractInteger
+        | SubtractReverseInteger
+        | MultiplyInteger
+        | DivideInteger
+        | DivideReverseInteger
+        | CompareInteger => {
+            matches!(bits, 16 | 32)
+                && memory_source
+                && destination.is_none()
+                && register.is_none()
+                && pops <= u8::from(op == CompareInteger)
+        }
+        AddTo
+        | SubtractTo
+        | SubtractReverseTo
+        | MultiplyTo
+        | DivideTo
+        | DivideReverseTo
+        | CompareEflags
+        | CompareEflagsUnordered => {
+            bits == 80
+                && register.is_some()
+                && source.is_none()
+                && destination.is_none()
+                && pops <= 1
+        }
+        ComparePopTwice | CompareUnorderedPopTwice => {
+            bits == 80
+                && register == Some(1)
+                && source.is_none()
+                && destination.is_none()
+                && pops == 2
+        }
+        MoveIfBelow
+        | MoveIfEqual
+        | MoveIfBelowOrEqual
+        | MoveIfUnordered
+        | MoveIfNotBelow
+        | MoveIfNotEqual
+        | MoveIfNotBelowOrEqual
+        | MoveIfNotUnordered => {
+            bits == 80
+                && register.is_some()
+                && source.is_none()
+                && destination.is_none()
+                && pops == 0
+        }
+        LoadControl => {
+            bits == 16 && memory_source && destination.is_none() && register.is_none() && pops == 0
+        }
+        StoreControl => {
+            bits == 16 && memory_destination && source.is_none() && register.is_none() && pops == 0
+        }
+        StoreStatus => {
+            bits == 16
+                && source.is_none()
+                && register.is_none()
+                && pops == 0
+                && (memory_destination
+                    || matches!(
+                        destination,
+                        Some(Location::Register { slice })
+                            if slice.root == "eax" && slice.low_bit == 0 && slice.bits == 16
+                    ))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum X86Flag {
@@ -2954,6 +3415,11 @@ pub enum Aarch64BtiTarget {
     CallOrJump,
 }
 
+/// Serde skip predicate for a zero count field.
+fn u8_is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Effect {
@@ -3085,6 +3551,42 @@ pub enum Effect {
         integer_bits: Option<u16>,
         register: RegisterSlice,
         source: Value,
+    },
+    /// An x87 floating-point operation on the successful path (IR
+    /// schema 63), its shape checked by [`x87_valid`]. `bits` is the
+    /// width of the memory or integer operand, or 80 for an operation
+    /// on the stack registers themselves, which hold the 80-bit
+    /// extended format: a load widens its operand to it exactly and a
+    /// store rounds to the destination format, so no value is ever
+    /// narrowed to double precision by the model. `register` is the
+    /// `st(i)` index the encoding names. `source` is the memory value
+    /// read; `destination` the memory or AX location written. `pops`
+    /// is how many stack registers the operation pops after itself.
+    ///
+    /// The stack is one abstract state, the pseudo-register
+    /// [`X87_STACK`]: `st(i)` is relative to TOP, so the physical
+    /// register an instruction names depends on the depth the function
+    /// was entered at, which the lift does not know. An operation
+    /// reads and writes that state as [`X87Op::reads_stack`] and
+    /// [`X87Op::writes_stack`] say, reads the control word
+    /// ([`X87_CONTROL`]) where [`X87Op::reads_control`] holds, and
+    /// reads and writes the status word ([`X87_STATUS`]) where
+    /// [`X87Op::writes_status`] holds (the status store reads it
+    /// instead); the control load and `Initialize` write the control
+    /// word. FCOMI/FUCOMI write the arithmetic flags and FCMOVcc reads
+    /// them. An unmasked exception (a fault) is outside the successful
+    /// path modeled here, as for [`Effect::X86Float`].
+    X87 {
+        op: X87Op,
+        bits: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        register: Option<u8>,
+        #[serde(default, skip_serializing_if = "u8_is_zero")]
+        pops: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Box<Value>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destination: Option<Location>,
     },
     /// Canonical ENDBR64 CET marker, with no ordinary register, memory,
     /// or arithmetic flag effects.
@@ -5497,6 +5999,34 @@ pub(crate) fn graph_has_i386_sse_scalar(graph: &FunctionGraph) -> bool {
                                 == LiftStatus::Opaque
                             && x86_32_ir::lift_record(record, I386_SSE_SCALAR_IR_SCHEMA_VERSION)
                                 .status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 63 lifts an x87 instruction (or SAHF) of this
+/// PE32 i386 graph that schema 62 leaves opaque. Only PE32 i386 graphs
+/// select the schema (semantic row 87); ELF and XBE i386 graphs keep
+/// their earlier selection.
+pub(crate) fn graph_has_i386_x87(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386X87,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        record.flow == "next"
+                            && x86_32_ir::lift_record(record, I386_SSE_SCALAR_IR_SCHEMA_VERSION)
+                                .status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(record, I386_X87_IR_SCHEMA_VERSION).status
                                 != LiftStatus::Opaque
                     })
         },

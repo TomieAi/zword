@@ -3136,6 +3136,71 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             });
             writes.push(register("mxcsr_status"));
         }
+        // An x87 operation (IR schema 63): the stack, control and
+        // status pseudo-registers as `X87Op` says, the memory or AX
+        // destination, and the arithmetic flags for FCOMI/FUCOMI. The
+        // status word is written last, as MXCSR's flags are, so a dead
+        // status update drops with its read (`condense_status`).
+        Effect::X87 {
+            op,
+            bits,
+            register: index,
+            pops,
+            source,
+            destination,
+        } => {
+            if !crate::ir::x87_valid(
+                *op,
+                *bits,
+                *index,
+                *pops,
+                source.as_deref(),
+                destination.as_ref(),
+            ) {
+                return Err(Stop::Malformed);
+            }
+            if let Some(source) = source {
+                value_reads([source.as_ref()], &mut reads)?;
+            }
+            if op.reads_stack() {
+                reads.insert(register(crate::ir::X87_STACK));
+            }
+            if op.reads_control() || *op == crate::ir::X87Op::StoreControl {
+                reads.insert(register(crate::ir::X87_CONTROL));
+            }
+            if (op.writes_status() && *op != crate::ir::X87Op::Initialize)
+                || *op == crate::ir::X87Op::StoreStatus
+            {
+                reads.insert(register(crate::ir::X87_STATUS));
+            }
+            if op.reads_flags() {
+                reads.insert(Variable::Flags);
+            }
+            if op.writes_stack(*pops, *index) {
+                writes.push(register(crate::ir::X87_STACK));
+            }
+            if let Some(destination) = destination {
+                let variable = location_variable(destination, &mut reads);
+                if let Location::Register { slice } = destination
+                    && slice.bits < slice.root_bits()
+                {
+                    reads.insert(variable.clone());
+                }
+                writes.push(variable);
+            }
+            if op.writes_flags() {
+                writes.push(Variable::Flags);
+            }
+            if matches!(
+                op,
+                crate::ir::X87Op::LoadControl | crate::ir::X87Op::Initialize
+            ) {
+                writes.push(register(crate::ir::X87_CONTROL));
+            }
+            if op.writes_status() {
+                writes.push(register(crate::ir::X87_STATUS));
+            }
+        }
         Effect::X86WideMultiply {
             multiplier, bits, ..
         } => {

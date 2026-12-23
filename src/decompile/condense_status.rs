@@ -1,7 +1,10 @@
 //! Cumulative floating-point status that nothing reads.
 //!
 //! An AArch64 floating-point operation ORs the exceptions it raises into
-//! FPSR, and an x86 SSE one into the MXCSR flags (`mxcsr_status`). The
+//! FPSR, an x86 SSE one into the MXCSR flags (`mxcsr_status`), and an
+//! x87 one into the status word (`x87_status`), whose other fields
+//! (TOP, the condition codes) the operation sets from the stack and
+//! operands rather than from the old status. The
 //! effect intrinsic therefore reads the old flags and writes the new ones.
 //! When nothing reads the new flags, the old ones reach nothing the
 //! function computes, stores, compares, returns or passes on: that input
@@ -15,7 +18,7 @@ use crate::ssa::Variable;
 
 /// The cumulative status registers this pass drops when their update is
 /// dead.
-const STATUS: [&str; 2] = ["fpsr", "mxcsr_status"];
+const STATUS: [&str; 3] = ["fpsr", "mxcsr_status", "x87_status"];
 
 /// Drop every dead status update, until dropping one leaves no further
 /// one dead (a chain of operations each reading the flags the previous

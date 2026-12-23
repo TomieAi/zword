@@ -4430,7 +4430,9 @@ impl Printer<'_> {
         // own exception flags to: when nothing reads the updated flags, the
         // old ones reach nothing the text shows, and they are not printed.
         let status_only = |var: super::hir::VarId| {
-            (function.var_is(var, "fpsr") || function.var_is(var, "mxcsr_status"))
+            (function.var_is(var, "fpsr")
+                || function.var_is(var, "mxcsr_status")
+                || function.var_is(var, "x87_status"))
                 && writes.contains(&var)
                 && !results.iter().any(|&(bind, _)| {
                     matches!(function.value(bind).op,
@@ -4573,6 +4575,48 @@ impl Printer<'_> {
             let source_bits = op.source_bits(*bits, *integer_bits).unwrap_or(*bits);
             if self.source_operand(line, source, source_bits, reads, args, !first) {
                 first = false;
+            }
+        } else if let Effect::X87 {
+            bits,
+            source,
+            destination,
+            ..
+        } = effect.as_ref()
+        {
+            // The x87 stack and control word by name, then the memory
+            // operand read as `src=` and the one written as `dst=`, as
+            // the SSE scalar form prints its source. The status word
+            // prints only where a later instruction reads it
+            // (`status_only`).
+            let text = format!("__{}{suffix}", label(effect.as_ref()));
+            self.token(line, &text, TokenKind::Intrinsic, value.origin, value.basis);
+            line.text.push('(');
+            for (&var, &arg) in reads.iter().zip(args.iter()) {
+                if function.value(arg).class == Class::Mem || status_only(var) {
+                    continue;
+                }
+                let name = function.var_name(var);
+                if !matches!(name.as_str(), "x87_stack" | "x87_control" | "x87_status") {
+                    continue;
+                }
+                if !std::mem::replace(&mut first, false) {
+                    line.text.push_str(", ");
+                }
+                let _ = write!(line.text, "{name}=");
+                self.operand(line, arg, TERNARY + 1);
+            }
+            if let Some(source) = source
+                && self.source_operand(line, source, *bits, reads, args, !first)
+            {
+                first = false;
+            }
+            if let Some(destination @ Location::Memory { .. }) = destination {
+                let read = IrValue::Read {
+                    location: Box::new(destination.clone()),
+                };
+                if self.source_operand_as(line, &read, *bits, reads, args, !first, "dst=") {
+                    first = false;
+                }
             }
         } else if self.explicit_operands
             && let Some((source, bits, reads_rdx)) = wide_operand(effect.as_ref())

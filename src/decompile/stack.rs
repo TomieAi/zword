@@ -151,6 +151,18 @@ impl<'a> Resolver<'a> {
             | Effect::X86Float { source, .. } => {
                 self.observe_value(source, binding, &mut accesses);
             }
+            Effect::X87 {
+                source,
+                destination,
+                ..
+            } => {
+                if let Some(source) = source {
+                    self.observe_value(source, binding, &mut accesses);
+                }
+                if let Some(Location::Memory { address, bits }) = destination {
+                    self.observe(address, binding, *bits, Write, 1, &mut accesses);
+                }
+            }
             Effect::X86BitTest {
                 target: Location::Memory { address, bits },
                 update,

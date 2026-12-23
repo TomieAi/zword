@@ -1478,7 +1478,8 @@ fn render_instructions(
                 | Effect::Aarch64ReverseBits { .. }
                 | Effect::Aarch64System { .. }
                 | Effect::Arm32System { .. }
-                | Effect::Arm32Float { .. } => {
+                | Effect::Arm32Float { .. }
+                | Effect::X87 { .. } => {
                     output.result.unknown(
                         Some(instruction.address),
                         "IR schema 33 effect outside the legacy renderer",
@@ -3669,7 +3670,7 @@ mod tests {
         assert_eq!(pipeline::Context::legacy_for_ir(32).profile.id, 35);
         assert_eq!(
             profile::base_profile_id(pipeline::Context::current().profile.id),
-            profile::I386_SSE_SCALAR_PROFILE
+            profile::I386_X87_PROFILE
         );
         let previous = profile::profile(profile::MACHO_VECTOR_COMPARE_ADD_PROFILE).unwrap();
         assert_eq!(previous.id, 59);

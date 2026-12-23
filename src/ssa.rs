@@ -1336,7 +1336,8 @@ fn effect_access(
         | Effect::Aarch64ReverseBits { .. }
         | Effect::Aarch64System { .. }
         | Effect::Arm32System { .. }
-        | Effect::Arm32Float { .. } => return Err(SsaIssue::SourceSchema),
+        | Effect::Arm32Float { .. }
+        | Effect::X87 { .. } => return Err(SsaIssue::SourceSchema),
     }
     Ok(access)
 }

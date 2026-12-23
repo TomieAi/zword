@@ -746,12 +746,12 @@ impl SemanticProfile {
     }
 
     /// Whether this profile shows a direct call of a PE32 i386 import thunk
-    /// under the import's name and prototype (`pe32_thunks`): row 84 and
-    /// its twins, which only PE32 i386 graphs select.
+    /// under the import's name and prototype (`pe32_thunks`): rows 84, 86
+    /// and 87 and their twins, which only PE32 i386 graphs select.
     pub const fn names_pe32_import_thunks(&self) -> bool {
         matches!(
             base_profile_id(self.id),
-            PE_I386_IMPORT_THUNKS_PROFILE | I386_SSE_SCALAR_PROFILE
+            PE_I386_IMPORT_THUNKS_PROFILE | I386_SSE_SCALAR_PROFILE | I386_X87_PROFILE
         )
     }
 
@@ -1487,6 +1487,14 @@ pub const ARM32_INDIRECT_PROFILE: ProfileId = 85;
 /// apart from the SSE scalar forms) and lifts legacy SSE scalar floating
 /// point. A PE32 i386 graph without one keeps row 79 or 84 and its bytes.
 pub const I386_SSE_SCALAR_PROFILE: ProfileId = 86;
+/// The dispatcher of `current()` after row 86, and the profile it selects
+/// for a PE32 i386 graph with an x87 instruction IR schema 63 lifts
+/// (`crate::ir::graph_has_i386_x87`) whose selection is row 79, row 84 or
+/// row 86: the selection of row 86 otherwise. It does everything those
+/// rows do (IR schema 63 lifts a 32-bit x86 graph as schema 62 does,
+/// apart from the x87 forms and SAHF) and lifts the x87 stack. A PE32
+/// i386 graph without one keeps its earlier selection and its bytes.
+pub const I386_X87_PROFILE: ProfileId = 87;
 /// Native ids are below 0x1000; a twin's id is its native row's id plus the
 /// offsets of what it adds. Call-site evidence (0x1000), readability
 /// (0x2000), and explicit call arguments (0x8000) apply to all native rows.
@@ -1939,7 +1947,7 @@ pub const TABLE_OFFSETS: ProfileId = CALL_SITE_PROFILE_OFFSET
     | QUALIFIED_ABI_HEADER_PROFILE_OFFSET;
 pub const TWIN_COMBINATIONS: usize = (TABLE_OFFSETS >> 12) as usize + 1;
 /// The highest native row with twins.
-pub const LAST_TWIN_ROW: ProfileId = I386_SSE_SCALAR_PROFILE;
+pub const LAST_TWIN_ROW: ProfileId = I386_X87_PROFILE;
 /// Native rows with twins: 36 to `LAST_TWIN_ROW`, without the unassigned
 /// ids.
 pub const TWIN_ROWS: usize = (LAST_TWIN_ROW - NATIVE_HIR_PROFILE + 1) as usize;

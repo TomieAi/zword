@@ -99,6 +99,27 @@ pub const ARM32_INDIRECT_IR_SCHEMA_VERSION: u32 = 61;
 /// 60 and 61 already lift 32-bit x86 graphs, so a lower number gated with
 /// `>=` would change the sealed rows that select them.
 pub const I386_SSE_SCALAR_IR_SCHEMA_VERSION: u32 = 62;
+/// The x87 floating-point stack in 32-bit x86 code (`x86_32_ir`): the
+/// stack, arithmetic, comparison, conversion and control forms
+/// `Effect::X87` models, and SAHF, which the status-word compare pattern
+/// (`fnstsw ax` / `sahf`) needs. Every other architecture lifts as under
+/// schema 62, and 32-bit x86 as under schema 62 apart from these
+/// instructions. The number follows 62 for the reason 62 follows 61: a
+/// lower number gated with `>=` would change the sealed rows that select
+/// schemas 60 to 62.
+pub const I386_X87_IR_SCHEMA_VERSION: u32 = 63;
+
+/// The pseudo-register holding the whole x87 register stack (IR schema
+/// 63): the eight 80-bit registers, the TOP pointer and the tag word as
+/// one abstract state, since `st(i)` names a register relative to TOP
+/// and no per-instruction lift can name the physical register it is.
+pub const X87_STACK: &str = "x87_stack";
+/// The pseudo-register holding the x87 control word (IR schema 63):
+/// precision and rounding control and the exception masks.
+pub const X87_CONTROL: &str = "x87_control";
+/// The pseudo-register holding the x87 status word (IR schema 63): the
+/// condition codes, TOP and the cumulative exception flags.
+pub const X87_STATUS: &str = "x87_status";
 
 /// The ARM32 pseudo-register holding FPSCR's control fields and reserved
 /// bits (IR schema 61, `arm32_float_ir`).
@@ -170,5 +191,6 @@ pub const fn supports_schema(version: u32) -> bool {
             | AARCH64_PE_GAPS_IR_SCHEMA_VERSION
             | ARM32_INDIRECT_IR_SCHEMA_VERSION
             | I386_SSE_SCALAR_IR_SCHEMA_VERSION
+            | I386_X87_IR_SCHEMA_VERSION
     )
 }

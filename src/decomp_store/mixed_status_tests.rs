@@ -79,7 +79,7 @@ fn compare(old: &Run, new: &Run, demoted: bool) -> Result<()> {
     assert_eq!(before.profile.id & STATUS_BIT, 0);
     assert_eq!(
         after.profile.id ^ before.profile.id,
-        profile::before_individual_frame_declarations().id ^ (PREVIOUS + 1)
+        profile::before_individual_frame_declarations().id ^ (PREVIOUS + 2)
     );
     assert_eq!(old.log.encode(ENTRY)?, new.log.encode(ENTRY)?);
     assert_eq!(
@@ -95,11 +95,11 @@ fn compare(old: &Run, new: &Run, demoted: bool) -> Result<()> {
     if demoted {
         assert_eq!(
             profile::before_individual_frame_declarations().id,
-            (PREVIOUS + 1) | STATUS_BIT
+            (PREVIOUS + 2) | STATUS_BIT
         );
         assert_eq!(
             profile::current().id,
-            (PREVIOUS + 1)
+            (PREVIOUS + 2)
                 | STATUS_BIT
                 | (1 << 93)
                 | (1 << 94)
@@ -594,7 +594,7 @@ fn arm32_graphs_replay_under_the_current_profile_in_every_layout() -> Result<()>
 #[test]
 fn released_mixed_parameter_profile_keeps_the_original_provenance() -> Result<()> {
     let request = profile::before_arm32_call_arguments();
-    assert_eq!(request.id, 0xff0d_c070_1cff_ffff_efff_ffff_ffff_b056);
+    assert_eq!(request.id, 0xff0d_c070_1cff_ffff_efff_ffff_ffff_b057);
     let graph = sysv();
     let old = run(&graph, &NoCallees, request);
     check_mixed(&old.output, &["rdi", "xmm0"], SsaStatus::Complete);

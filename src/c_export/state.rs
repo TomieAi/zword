@@ -26,10 +26,14 @@ const X86_64: Registers = &[
 ];
 
 // Segment bases stay 64 bits. Address calculations wrap at the linear
-// address width. The i386 lifter does not model XMM registers.
+// address width. The x87 stack, control and status pseudo-registers
+// (IR schema 63) are abstract state of the same width.
 const I386: Registers = &[
     ("uint32_t", "eax ecx edx ebx esp ebp esi edi"),
-    ("uint64_t", "fs_base gs_base flags"),
+    (
+        "uint64_t",
+        "fs_base gs_base flags x87_stack x87_control x87_status",
+    ),
     ("bool", "df"),
 ];
 
