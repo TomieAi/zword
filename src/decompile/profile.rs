@@ -3703,6 +3703,7 @@ pub(crate) const fn uses_darwin_stack_check_sources(id: ProfileId) -> bool {
                 | SYSTEM_FLOAT_VALUES_PROFILE
                 | PE_I386_IMPORT_THUNKS_PROFILE
                 | ARM32_INDIRECT_PROFILE
+                | I386_SSE_SCALAR_PROFILE
         )
 }
 
@@ -5378,7 +5379,7 @@ mod tests {
         assert_eq!(bit, 1 << 108);
         assert_eq!(PassSet::CALLER_STRUCTS, PassSet(1 << 100));
         let prior = before_caller_structs();
-        assert_eq!(prior.id, 0xffff_cff0_1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(prior.id, 0xffff_cff0_1cff_ffff_efff_ffff_ffff_b056);
         assert_caller_struct_layer(prior, before_loop_counter_names());
         assert_eq!(before_wrapper_struct_pointers().id | 1 << 107, prior.id);
         let body = block(
@@ -5430,7 +5431,7 @@ mod tests {
         assert_eq!(bit, 1 << 106);
         assert_eq!(PassSet::INDIVIDUAL_FRAME_DECLARATIONS, PassSet(1 << 98));
         let prior = before_individual_frame_declarations();
-        assert_eq!(prior.id, 0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(prior.id, 0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b056);
         assert_frame_declaration_layer(prior, before_wrapper_struct_pointers());
         let body = block(
             "elf",
@@ -5484,7 +5485,7 @@ mod tests {
         let prior = before_loop_counter_names();
         assert_eq!(
             prior.id,
-            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b055 | 1 << 106 | 1 << 107 | 1 << 108
+            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b056 | 1 << 106 | 1 << 107 | 1 << 108
         );
         assert_loop_counter_layer(prior, before_pointer_evidence());
         let body = block(
@@ -5544,7 +5545,7 @@ mod tests {
         let prior = before_pointer_evidence();
         assert_eq!(
             prior.id,
-            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b055 | 1 << 93 | 1 << 106 | 1 << 107 | 1 << 108
+            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b056 | 1 << 93 | 1 << 106 | 1 << 107 | 1 << 108
         );
         assert_pointer_evidence_layer(prior, before_arm32_caller_widths());
         let body = block(
@@ -5881,7 +5882,7 @@ mod tests {
     #[test]
     fn pass_set_bits_are_unique() {
         let mut seen = std::collections::BTreeMap::new();
-        let source = include_str!("profile.rs");
+        let source = include_str!("../../crates/zword-core/src/profile.rs");
         let (_, implementation) = source.split_once("impl PassSet {").unwrap();
         let (implementation, _) = implementation.split_once("\n}").unwrap();
         for declaration in implementation.split("pub const ").skip(1) {
@@ -6589,8 +6590,8 @@ mod tests {
             ))))
         );
         assert_eq!(now.id, before.id | NAMES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0x7_ffff_b055);
-        assert_eq!(now.id, 0xf_ffff_b055);
+        assert_eq!(before.id, 0x7_ffff_b056);
+        assert_eq!(now.id, 0xf_ffff_b056);
         assert_eq!(now.passes, before.passes.union(PassSet::NAMES));
         assert!(now.has_names() && !before.has_names());
         assert!(now.has_cast_types() && now.has_array_types() && now.has_callee_types());
@@ -6609,11 +6610,11 @@ mod tests {
         );
         assert!(without_array_types(now).has_names());
         assert!(!without_array_types(now).has_array_types());
-        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b055);
+        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b056);
         // The names twin over array types alone keeps its id.
         let names_over_arrays = with_names(before_cast_types());
-        assert_eq!(names_over_arrays.id, 0xb_ffff_b055);
-        assert_eq!(profile(0xb_ffff_b055), Some(names_over_arrays));
+        assert_eq!(names_over_arrays.id, 0xb_ffff_b056);
+        assert_eq!(profile(0xb_ffff_b056), Some(names_over_arrays));
         assert!(names_over_arrays.has_names() && !names_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
         assert_eq!(text, "68719456341");
@@ -6702,8 +6703,8 @@ mod tests {
             with_same_callee_answers(before_same_callee_answers())
         );
         assert_eq!(now.id, before.id | RETURN_TYPES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0xf_ffff_b055);
-        assert_eq!(now.id, 0x1f_ffff_b055);
+        assert_eq!(before.id, 0xf_ffff_b056);
+        assert_eq!(now.id, 0x1f_ffff_b056);
         assert_eq!(now.passes, before.passes.union(PassSet::RETURN_TYPES));
         assert!(now.has_return_types() && !before.has_return_types());
         assert!(now.has_names() && now.has_cast_types() && now.has_array_types());
@@ -6718,8 +6719,8 @@ mod tests {
         assert!(!without_names(now).has_names());
         // The return-types twin over array types alone keeps its id.
         let returns_over_arrays = with_return_types(before_cast_types());
-        assert_eq!(returns_over_arrays.id, 0x13_ffff_b055);
-        assert_eq!(profile(0x13_ffff_b055), Some(returns_over_arrays));
+        assert_eq!(returns_over_arrays.id, 0x13_ffff_b056);
+        assert_eq!(profile(0x13_ffff_b056), Some(returns_over_arrays));
         assert!(!returns_over_arrays.has_names() && !returns_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
         assert_eq!(text, "137438933077");
@@ -6732,7 +6733,7 @@ mod tests {
         let now = with_array_types(before);
         assert_eq!(now, before_cast_types());
         assert_eq!(now.id, before.id | ARRAY_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x3_ffff_b055);
+        assert_eq!(now.id, 0x3_ffff_b056);
         assert_eq!(now.passes, before.passes.union(PassSet::ARRAY_TYPES));
         assert!(now.has_array_types() && !before.has_array_types());
         assert!(now.has_callee_types());
@@ -6763,14 +6764,14 @@ mod tests {
             ))))
         );
         assert_eq!(now.id, before.id | CAST_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x7_ffff_b055);
+        assert_eq!(now.id, 0x7_ffff_b056);
         assert_eq!(now.passes, before.passes.union(PassSet::CAST_TYPES));
         assert!(now.has_cast_types() && !before.has_cast_types());
         assert!(now.has_array_types() && now.has_callee_types());
         assert_eq!(profile(now.id), Some(now));
         assert_eq!(without_cast_types(now), before);
         // The ids below it keep their numbers and their passes.
-        assert_eq!(before.id, 0x3_ffff_b055);
+        assert_eq!(before.id, 0x3_ffff_b056);
         assert!(!before_array_types().has_cast_types());
         // It composes with the array-types layer below it.
         assert_eq!(
@@ -6883,7 +6884,7 @@ mod tests {
         assert_eq!(before_readable().ir_schema, 46);
         assert_eq!(
             before_itanium_names().ir_schema,
-            ARM32_INDIRECT_IR_SCHEMA_VERSION
+            I386_SSE_SCALAR_IR_SCHEMA_VERSION
         );
         assert_eq!(go_recovery().ir_schema, native.ir_schema);
         assert_eq!(before_readable().ssa_schema, native.ssa_schema);
@@ -6935,9 +6936,9 @@ mod tests {
             without_terminal_noreturn_abi(without_qualified_abi_header(before_objc_messages())),
         ));
         let prior = signed_add_dispatch_base(previous).unwrap();
-        assert_eq!(without_explicit_call_arguments(prior).id, 0x3055);
-        assert_eq!(prior.id, 0xb055);
-        assert_eq!(previous.id, 0x1b055);
+        assert_eq!(without_explicit_call_arguments(prior).id, 0x3056);
+        assert_eq!(prior.id, 0xb056);
+        assert_eq!(previous.id, 0x1b056);
         // The twins of row 70, the dispatcher before IR schema 48, keep
         // their published ids, and so do those of row 72, the dispatcher
         // before sweep profile v114, and of row 73, the dispatcher of v114.
@@ -6968,7 +6969,7 @@ mod tests {
             assert!(!row.carries_registers_through_loads());
         }
         // The published dispatcher before the lazy twins keeps its id.
-        assert_eq!(before_objc_messages().id, 0x1f_b055);
+        assert_eq!(before_objc_messages().id, 0x1f_b056);
         assert_eq!(
             before_ssa_provenance().id,
             ELF_I386_STACK_WORDS_PROFILE_OFFSET
@@ -8929,20 +8930,20 @@ mod tests {
             ))),
             before_arm32_tail_entries()
         );
-        assert_eq!(before_objc_messages().id, 0x1f_b055);
-        assert_eq!(before_readable_text().id, 0xff_b055);
-        assert_eq!(before_inferred_types().id, 0x1ff_b055);
-        assert_eq!(before_readable_structure().id, 0x3ff_b055);
-        assert_eq!(before_readable_declarations().id, 0x7ff_b055);
-        assert_eq!(before_named_types().id, 0xfff_b055);
-        assert_eq!(before_exact_casts().id, 0x1fff_b055);
-        assert_eq!(before_struct_types().id, 0x3fff_b055);
-        assert_eq!(before_propagated_types().id, 0x7fff_b055);
-        assert_eq!(before_callee_types().id, 0xffff_b055);
-        assert_eq!(before_array_types().id, 0x1_ffff_b055);
-        assert_eq!(before_cast_types().id, 0x3_ffff_b055);
-        assert_eq!(before_names().id, 0x7_ffff_b055);
-        assert_eq!(before_return_types().id, 0xf_ffff_b055);
+        assert_eq!(before_objc_messages().id, 0x1f_b056);
+        assert_eq!(before_readable_text().id, 0xff_b056);
+        assert_eq!(before_inferred_types().id, 0x1ff_b056);
+        assert_eq!(before_readable_structure().id, 0x3ff_b056);
+        assert_eq!(before_readable_declarations().id, 0x7ff_b056);
+        assert_eq!(before_named_types().id, 0xfff_b056);
+        assert_eq!(before_exact_casts().id, 0x1fff_b056);
+        assert_eq!(before_struct_types().id, 0x3fff_b056);
+        assert_eq!(before_propagated_types().id, 0x7fff_b056);
+        assert_eq!(before_callee_types().id, 0xffff_b056);
+        assert_eq!(before_array_types().id, 0x1_ffff_b056);
+        assert_eq!(before_cast_types().id, 0x3_ffff_b056);
+        assert_eq!(before_names().id, 0x7_ffff_b056);
+        assert_eq!(before_return_types().id, 0xf_ffff_b056);
         // The use-types layer (bit 37) over return types, derived so a new
         // dispatcher row below it changes no assertion here.
         assert_eq!(
@@ -8953,14 +8954,14 @@ mod tests {
             before_mba_add().id,
             before_use_types().id | USE_TYPES_PROFILE_OFFSET
         );
-        assert_eq!(before_use_types().id, 0x1f_ffff_b055);
-        assert_eq!(before_mba_add().id, 0x3f_ffff_b055);
+        assert_eq!(before_use_types().id, 0x1f_ffff_b056);
+        assert_eq!(before_mba_add().id, 0x3f_ffff_b056);
         // The mixed Boolean-arithmetic layer (bit 38) over use types.
         assert_eq!(
             before_pair_results().id,
             before_mba_add().id | MBA_ADD_PROFILE_OFFSET
         );
-        assert_eq!(before_pair_results().id, 0x7f_ffff_b055);
+        assert_eq!(before_pair_results().id, 0x7f_ffff_b056);
         assert_eq!(
             profile(before_pair_results().id),
             Some(before_pair_results())
@@ -8975,7 +8976,7 @@ mod tests {
             before_valid_c().id,
             before_pair_results().id | PAIR_RESULTS_PROFILE_OFFSET
         );
-        assert_eq!(before_valid_c().id, 0xff_ffff_b055);
+        assert_eq!(before_valid_c().id, 0xff_ffff_b056);
         assert_eq!(profile(before_valid_c().id), Some(before_valid_c()));
         assert_eq!(
             before_valid_c().passes,
@@ -8987,7 +8988,7 @@ mod tests {
             before_source_structure().id,
             before_valid_c().id | VALID_C_PROFILE_OFFSET
         );
-        assert_eq!(before_source_structure().id, 0x1ff_ffff_b055);
+        assert_eq!(before_source_structure().id, 0x1ff_ffff_b056);
         assert_eq!(
             profile(before_source_structure().id),
             Some(before_source_structure())
@@ -9002,7 +9003,7 @@ mod tests {
             before_source_returns().id,
             before_source_structure().id | SOURCE_STRUCTURE_PROFILE_OFFSET
         );
-        assert_eq!(before_source_returns().id, 0x3ff_ffff_b055);
+        assert_eq!(before_source_returns().id, 0x3ff_ffff_b056);
         assert_eq!(
             profile(before_source_returns().id),
             Some(before_source_returns())
@@ -9022,7 +9023,7 @@ mod tests {
             before_unoptimized_switches().id,
             before_source_returns().id | SOURCE_RETURNS_PROFILE_OFFSET
         );
-        assert_eq!(before_unoptimized_switches().id, 0x7ff_ffff_b055);
+        assert_eq!(before_unoptimized_switches().id, 0x7ff_ffff_b056);
         assert_eq!(
             profile(before_unoptimized_switches().id),
             Some(before_unoptimized_switches())
@@ -9042,7 +9043,7 @@ mod tests {
             before_mba_carry_add().id,
             before_unoptimized_switches().id | UNOPTIMIZED_SWITCHES_PROFILE_OFFSET
         );
-        assert_eq!(before_mba_carry_add().id, 0xfff_ffff_b055);
+        assert_eq!(before_mba_carry_add().id, 0xfff_ffff_b056);
         assert_eq!(
             profile(before_mba_carry_add().id),
             Some(before_mba_carry_add())
@@ -9063,7 +9064,7 @@ mod tests {
             before_loads_read_once().id,
             before_mba_carry_add().id | MBA_CARRY_ADD_PROFILE_OFFSET
         );
-        assert_eq!(before_loads_read_once().id, 0x1fff_ffff_b055);
+        assert_eq!(before_loads_read_once().id, 0x1fff_ffff_b056);
         assert_eq!(
             profile(before_loads_read_once().id),
             Some(before_loads_read_once())
@@ -9081,7 +9082,7 @@ mod tests {
             before_explicit_operands().id,
             before_loads_read_once().id | LOADS_READ_ONCE_PROFILE_OFFSET
         );
-        assert_eq!(before_explicit_operands().id, 0x3fff_ffff_b055);
+        assert_eq!(before_explicit_operands().id, 0x3fff_ffff_b056);
         assert_eq!(
             profile(before_explicit_operands().id),
             Some(before_explicit_operands())
@@ -9101,7 +9102,7 @@ mod tests {
             before_called_starts().id,
             before_explicit_operands().id | EXPLICIT_OPERANDS_PROFILE_OFFSET
         );
-        assert_eq!(before_called_starts().id, 0x7fff_ffff_b055);
+        assert_eq!(before_called_starts().id, 0x7fff_ffff_b056);
         assert_eq!(
             profile(before_called_starts().id),
             Some(before_called_starts())
@@ -9121,7 +9122,7 @@ mod tests {
             before_entry_spill_types().id,
             before_called_starts().id | CALLED_STARTS_PROFILE_OFFSET
         );
-        assert_eq!(before_entry_spill_types().id, 0xffff_ffff_b055);
+        assert_eq!(before_entry_spill_types().id, 0xffff_ffff_b056);
         assert_eq!(
             profile(before_entry_spill_types().id),
             Some(before_entry_spill_types())
@@ -9139,7 +9140,7 @@ mod tests {
             before_source_expressions().id,
             before_entry_spill_types().id | ENTRY_SPILL_TYPES_PROFILE_OFFSET
         );
-        assert_eq!(before_source_expressions().id, 0x1_ffff_ffff_b055);
+        assert_eq!(before_source_expressions().id, 0x1_ffff_ffff_b056);
         assert_eq!(
             profile(before_source_expressions().id),
             Some(before_source_expressions())
@@ -9159,7 +9160,7 @@ mod tests {
             before_unwind_parts().id,
             before_source_expressions().id | SOURCE_EXPRESSIONS_PROFILE_OFFSET
         );
-        assert_eq!(before_unwind_parts().id, 0x5_ffff_ffff_b055);
+        assert_eq!(before_unwind_parts().id, 0x5_ffff_ffff_b056);
         assert_eq!(
             profile(before_unwind_parts().id),
             Some(before_unwind_parts())
@@ -9180,7 +9181,7 @@ mod tests {
             before_call_boundaries().id,
             before_unwind_parts().id | UNWIND_PARTS_PROFILE_OFFSET
         );
-        assert_eq!(before_call_boundaries().id, 0x7_ffff_ffff_b055);
+        assert_eq!(before_call_boundaries().id, 0x7_ffff_ffff_b056);
         assert_eq!(
             profile(before_call_boundaries().id),
             Some(before_call_boundaries())
@@ -9198,7 +9199,7 @@ mod tests {
             before_current_signature_reads().id,
             before_call_boundaries().id | CALL_BOUNDARIES_PROFILE_OFFSET
         );
-        assert_eq!(before_current_signature_reads().id, 0x17_ffff_ffff_b055);
+        assert_eq!(before_current_signature_reads().id, 0x17_ffff_ffff_b056);
         assert_eq!(
             profile(before_current_signature_reads().id),
             Some(before_current_signature_reads())
@@ -9220,7 +9221,7 @@ mod tests {
             reads.id,
             before_current_signature_reads().id | CURRENT_SIGNATURE_READS_PROFILE_OFFSET
         );
-        assert_eq!(reads.id, 0x1f_ffff_ffff_b055);
+        assert_eq!(reads.id, 0x1f_ffff_ffff_b056);
         assert_eq!(profile(reads.id), Some(reads));
         assert_eq!(
             reads.passes,
@@ -9235,7 +9236,7 @@ mod tests {
         // The floats-and-saves layer (bit 55) over current signature reads.
         let floats = before_source_conditions();
         assert_eq!(floats.id, reads.id | FLOATS_AND_SAVES_PROFILE_OFFSET);
-        assert_eq!(floats.id, 0x9f_ffff_ffff_b055);
+        assert_eq!(floats.id, 0x9f_ffff_ffff_b056);
         assert_eq!(profile(floats.id), Some(floats));
         assert_eq!(floats.passes, reads.passes.union(PassSet::FLOATS_AND_SAVES));
         assert!(floats.has_floats_and_saves() && !reads.has_floats_and_saves());
@@ -9243,7 +9244,7 @@ mod tests {
         // saves, although its bit is lower.
         let conditions = before_same_callee_answers();
         assert_eq!(conditions.id, floats.id | SOURCE_CONDITIONS_PROFILE_OFFSET);
-        assert_eq!(conditions.id, 0xdf_ffff_ffff_b055);
+        assert_eq!(conditions.id, 0xdf_ffff_ffff_b056);
         assert_eq!(profile(conditions.id), Some(conditions));
         assert_eq!(
             conditions.passes,
@@ -9253,7 +9254,7 @@ mod tests {
         // The same-answers layer (bit 56) over source conditions.
         let same = before_arm32_tail_entries();
         assert_eq!(same.id, conditions.id | SAME_CALLEE_ANSWERS_PROFILE_OFFSET);
-        assert_eq!(same.id, 0x1df_ffff_ffff_b055);
+        assert_eq!(same.id, 0x1df_ffff_ffff_b056);
         assert_eq!(profile(same.id), Some(same));
         assert_eq!(
             same.passes,
@@ -9262,15 +9263,15 @@ mod tests {
         assert!(same.has_same_callee_answers() && !conditions.has_same_callee_answers());
         let tail = before_arm_shared_void_exit();
         assert_eq!(tail.id, same.id | ARM32_TAIL_ENTRIES_PROFILE_OFFSET);
-        assert_eq!(tail.id, 0x3df_ffff_ffff_b055);
+        assert_eq!(tail.id, 0x3df_ffff_ffff_b056);
         assert_eq!(profile(tail.id), Some(tail));
         assert!(tail.has_arm32_tail_entries() && !same.has_arm32_tail_entries());
         let shared = before_leavew();
         assert_eq!(shared.id, tail.id | ARM_SHARED_VOID_EXIT_PROFILE_OFFSET);
-        assert_eq!(shared.id, 0x7df_ffff_ffff_b055);
+        assert_eq!(shared.id, 0x7df_ffff_ffff_b056);
         let leavew = before_arm_predicated_selects();
         assert_eq!(leavew.id, shared.id | LEAVEW_PROFILE_OFFSET);
-        assert_eq!(leavew.id, 0x7ff_ffff_ffff_b055);
+        assert_eq!(leavew.id, 0x7ff_ffff_ffff_b056);
         let selects = before_arm64e_x1();
         assert_eq!(
             selects.id,
@@ -9278,137 +9279,137 @@ mod tests {
         );
         let x1 = before_darwin_exit();
         assert_eq!(x1.id, selects.id | ARM64E_X1_PROFILE_OFFSET);
-        assert_eq!(x1.id, 0xa7ff_ffff_ffff_b055);
+        assert_eq!(x1.id, 0xa7ff_ffff_ffff_b056);
         let exit = before_tindex_changes();
         assert_eq!(exit.id, x1.id | DARWIN_EXIT_PROFILE_OFFSET);
-        assert_eq!(exit.id, 0x1_a7ff_ffff_ffff_b055);
+        assert_eq!(exit.id, 0x1_a7ff_ffff_ffff_b056);
         let tindex = before_float_slices();
         assert_eq!(tindex.id, exit.id | TINDEX_CHANGES_PROFILE_OFFSET);
-        assert_eq!(tindex.id, 0x3_a7ff_ffff_ffff_b055);
+        assert_eq!(tindex.id, 0x3_a7ff_ffff_ffff_b056);
         let slices = before_x1_past_branches();
         assert_eq!(slices.id, tindex.id | FLOAT_SLICES_PROFILE_OFFSET);
-        assert_eq!(slices.id, 0x7_a7ff_ffff_ffff_b055);
+        assert_eq!(slices.id, 0x7_a7ff_ffff_ffff_b056);
         let branches = before_slot_calls();
         assert_eq!(branches.id, slices.id | X1_PAST_BRANCHES_PROFILE_OFFSET);
-        assert_eq!(branches.id, 0xf_a7ff_ffff_ffff_b055);
+        assert_eq!(branches.id, 0xf_a7ff_ffff_ffff_b056);
         let slots = before_a64_gaps();
         assert_eq!(slots.id, branches.id | SLOT_CALLS_PROFILE_OFFSET);
-        assert_eq!(slots.id, 0x1f_a7ff_ffff_ffff_b055);
+        assert_eq!(slots.id, 0x1f_a7ff_ffff_ffff_b056);
         let gaps = before_tail_pointers();
         assert_eq!(gaps.id, slots.id | A64_GAPS_PROFILE_OFFSET);
-        assert_eq!(gaps.id, 0x3f_a7ff_ffff_ffff_b055);
+        assert_eq!(gaps.id, 0x3f_a7ff_ffff_ffff_b056);
         let pointers = before_landing_pads();
         assert_eq!(pointers.id, gaps.id | TAIL_POINTERS_PROFILE_OFFSET);
-        assert_eq!(pointers.id, 0x7f_a7ff_ffff_ffff_b055);
+        assert_eq!(pointers.id, 0x7f_a7ff_ffff_ffff_b056);
         let pads = before_call_reads();
         assert_eq!(pads.id, pointers.id | LANDING_PADS_PROFILE_OFFSET);
-        assert_eq!(pads.id, 0xff_a7ff_ffff_ffff_b055);
+        assert_eq!(pads.id, 0xff_a7ff_ffff_ffff_b056);
         let reads = before_guarded_clamps();
         assert_eq!(reads.id, pads.id | CALL_READS_PROFILE_OFFSET);
-        assert_eq!(reads.id, 0x1ff_a7ff_ffff_ffff_b055);
+        assert_eq!(reads.id, 0x1ff_a7ff_ffff_ffff_b056);
         let clamps = before_arm_subtract_zero_selects();
         assert_eq!(clamps.id, reads.id | GUARDED_CLAMPS_PROFILE_OFFSET);
-        assert_eq!(clamps.id, 0x3ff_a7ff_ffff_ffff_b055);
+        assert_eq!(clamps.id, 0x3ff_a7ff_ffff_ffff_b056);
         assert_eq!(profile(clamps.id), Some(clamps));
         let subtract = before_linux_exit();
         assert_eq!(
             subtract.id,
             clamps.id | ARM_SUBTRACT_ZERO_SELECTS_PROFILE_OFFSET
         );
-        assert_eq!(subtract.id, 0x3ff_e7ff_ffff_ffff_b055);
+        assert_eq!(subtract.id, 0x3ff_e7ff_ffff_ffff_b056);
         assert_eq!(profile(subtract.id), Some(subtract));
         let linux = before_simd_conversions();
         assert_eq!(linux.id, subtract.id | LINUX_EXIT_PROFILE_OFFSET);
-        assert_eq!(linux.id, 0x3ff_efff_ffff_ffff_b055);
+        assert_eq!(linux.id, 0x3ff_efff_ffff_ffff_b056);
         assert_eq!(profile(linux.id), Some(linux));
         let simd = before_stack_store_coverage();
         assert_eq!(simd.id, linux.id | SIMD_CONVERSIONS_PROFILE_OFFSET);
-        assert_eq!(simd.id, 0x7ff_efff_ffff_ffff_b055);
+        assert_eq!(simd.id, 0x7ff_efff_ffff_ffff_b056);
         assert_eq!(profile(simd.id), Some(simd));
         let coverage = before_x64_call_evidence();
         assert_eq!(coverage.id, simd.id | STACK_STORE_COVERAGE_PROFILE_OFFSET);
-        assert_eq!(coverage.id, 0xfff_efff_ffff_ffff_b055);
+        assert_eq!(coverage.id, 0xfff_efff_ffff_ffff_b056);
         assert_eq!(profile(coverage.id), Some(coverage));
         let evidence = before_code_addresses();
         assert_eq!(evidence.id, coverage.id | X64_CALL_EVIDENCE_PROFILE_OFFSET);
-        assert_eq!(evidence.id, 0x1fff_efff_ffff_ffff_b055);
+        assert_eq!(evidence.id, 0x1fff_efff_ffff_ffff_b056);
         assert_eq!(profile(evidence.id), Some(evidence));
         let addresses = before_frame_pointer_loads();
         assert_eq!(addresses.id, evidence.id | CODE_ADDRESSES_PROFILE_OFFSET);
-        assert_eq!(addresses.id, 0x3fff_efff_ffff_ffff_b055);
+        assert_eq!(addresses.id, 0x3fff_efff_ffff_ffff_b056);
         assert_eq!(profile(addresses.id), Some(addresses));
         let frame = before_exact_division();
         assert_eq!(frame.id, addresses.id | FRAME_POINTER_LOADS_PROFILE_OFFSET);
-        assert_eq!(frame.id, 0x7fff_efff_ffff_ffff_b055);
+        assert_eq!(frame.id, 0x7fff_efff_ffff_ffff_b056);
         assert_eq!(profile(frame.id), Some(frame));
         let replay = before_frame_types();
         assert_eq!(replay.id, frame.id | EXACT_DIVISION_PROFILE_OFFSET);
-        assert_eq!(replay.id, 0xffff_efff_ffff_ffff_b055);
+        assert_eq!(replay.id, 0xffff_efff_ffff_ffff_b056);
         assert_eq!(profile(replay.id), Some(replay));
         let names = before_spill_pointers();
         assert_eq!(names.id, replay.id | FRAME_TYPES_PROFILE_OFFSET);
-        assert_eq!(names.id, 0x1_ffff_efff_ffff_ffff_b055);
+        assert_eq!(names.id, 0x1_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(names.id), Some(names));
         let spills = before_float_compare_operands();
         assert_eq!(spills.id, names.id | SPILL_POINTERS_PROFILE_OFFSET);
-        assert_eq!(spills.id, 0x3_ffff_efff_ffff_ffff_b055);
+        assert_eq!(spills.id, 0x3_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(spills.id), Some(spills));
         let compare = before_lane_loads();
         assert_eq!(
             compare.id,
             spills.id | FLOAT_COMPARE_OPERANDS_PROFILE_OFFSET
         );
-        assert_eq!(compare.id, 0x7_ffff_efff_ffff_ffff_b055);
+        assert_eq!(compare.id, 0x7_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(compare.id), Some(compare));
         let lanes = before_operand_roles();
         assert_eq!(lanes.id, compare.id | LANE_LOADS_PROFILE_OFFSET);
-        assert_eq!(lanes.id, 0xf_ffff_efff_ffff_ffff_b055);
+        assert_eq!(lanes.id, 0xf_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(lanes.id), Some(lanes));
         let roles = before_thumb_coprocessors();
         assert_eq!(roles.id, lanes.id | OPERAND_ROLES_PROFILE_OFFSET);
-        assert_eq!(roles.id, 0x1f_ffff_efff_ffff_ffff_b055);
+        assert_eq!(roles.id, 0x1f_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(roles.id), Some(roles));
         let coprocessors = before_svc_registers();
         assert_eq!(
             coprocessors.id,
             roles.id | THUMB_COPROCESSORS_PROFILE_OFFSET
         );
-        assert_eq!(coprocessors.id, 0x3f_ffff_efff_ffff_ffff_b055);
+        assert_eq!(coprocessors.id, 0x3f_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(coprocessors.id), Some(coprocessors));
         let svc = before_return_targets();
         assert_eq!(svc.id, coprocessors.id | SVC_REGISTERS_PROFILE_OFFSET);
-        assert_eq!(svc.id, 0x7f_ffff_efff_ffff_ffff_b055);
+        assert_eq!(svc.id, 0x7f_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(svc.id), Some(svc));
         let targets = before_frame_index_aliases();
         assert_eq!(targets.id, svc.id | RETURN_TARGETS_PROFILE_OFFSET);
-        assert_eq!(targets.id, 0xff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(targets.id, 0xff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(targets.id), Some(targets));
         let aliases = before_float_result_calls();
         assert_eq!(aliases.id, targets.id | FRAME_INDEX_ALIASES_PROFILE_OFFSET);
-        assert_eq!(aliases.id, 0x4ff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(aliases.id, 0x4ff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(aliases.id), Some(aliases));
         let floats = before_pair_result_calls();
         assert_eq!(floats.id, aliases.id | FLOAT_RESULT_CALLS_PROFILE_OFFSET);
-        assert_eq!(floats.id, 0xcff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(floats.id, 0xcff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(floats.id), Some(floats));
         let reach = before_repeated_tail_jumps();
         assert_eq!(reach.id, floats.id | PAIR_RESULT_CALLS_PROFILE_OFFSET);
-        assert_eq!(reach.id, 0x1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(reach.id, 0x1cff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(reach.id), Some(reach));
         let repeated = before_mixed_tail_jumps();
         assert_eq!(repeated.id, reach.id | REPEATED_TAIL_JUMPS_PROFILE_OFFSET);
-        assert_eq!(repeated.id, 0x10_1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(repeated.id, 0x10_1cff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(repeated.id), Some(repeated));
         let mixed = before_forwarded_floats();
         assert_eq!(mixed.id, repeated.id | MIXED_TAIL_JUMPS_PROFILE_OFFSET);
-        assert_eq!(mixed.id, 0x30_1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(mixed.id, 0x30_1cff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(mixed.id), Some(mixed));
         let pointers_layer = before_unwind_owners();
         assert_eq!(
             pointers_layer.id,
             mixed.id | FORWARDED_FLOATS_PROFILE_OFFSET
         );
-        assert_eq!(pointers_layer.id, 0x70_1cff_ffff_efff_ffff_ffff_b055);
+        assert_eq!(pointers_layer.id, 0x70_1cff_ffff_efff_ffff_ffff_b056);
         assert_eq!(profile(pointers_layer.id), Some(pointers_layer));
         assert_eq!(
             before_frame_cursors().id,
@@ -9416,7 +9417,7 @@ mod tests {
         );
         assert_eq!(
             before_frame_cursors().id,
-            (1 << 110) | 0x70_1cff_ffff_efff_ffff_ffff_b055
+            (1 << 110) | 0x70_1cff_ffff_efff_ffff_ffff_b056
         );
         let owners = before_frame_cursors();
         assert_eq!(profile(owners.id), Some(owners));
@@ -10216,8 +10217,9 @@ mod tests {
         assert_eq!(profile(PE_I386_IMPORT_THUNKS_PROFILE), Some(row));
         assert!(row.names_pe32_import_thunks());
         assert!(with_readable(with_call_site_evidence(row)).names_pe32_import_thunks());
-        // The dispatcher after it (row 85) selects it for such a graph.
-        assert!(!before_itanium_names().names_pe32_import_thunks());
+        // The dispatcher after it (row 86) also names them, and selects
+        // row 84 for such a graph without an SSE scalar instruction.
+        assert!(before_itanium_names().names_pe32_import_thunks());
         for earlier in [
             system_float_values(),
             pe_resource_calls(),
@@ -10266,7 +10268,9 @@ mod tests {
         assert_eq!(profile(ARM32_INDIRECT_PROFILE), Some(row));
         assert!(row.names_arm32_frame());
         assert!(with_readable(with_call_site_evidence(row)).names_arm32_frame());
-        assert!(before_itanium_names().names_arm32_frame());
+        // The dispatcher after it (row 86) does not name them; it still
+        // selects row 85 for an ARM32 graph.
+        assert!(!before_itanium_names().names_arm32_frame());
         for earlier in [
             pe_i386_import_thunks(),
             system_float_values(),

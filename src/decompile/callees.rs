@@ -589,7 +589,10 @@ fn source_digest_before_callee_types(profile: super::profile::ProfileId) -> &'st
 /// them.
 fn source_digest_before_structure(profile: super::profile::ProfileId) -> &'static str {
     let digest = source_digest_before_resources(profile);
-    if super::profile::base_profile_id(profile) == super::profile::PE_I386_IMPORT_THUNKS_PROFILE {
+    if matches!(
+        super::profile::base_profile_id(profile),
+        super::profile::PE_I386_IMPORT_THUNKS_PROFILE | super::profile::I386_SSE_SCALAR_PROFILE
+    ) {
         return pe32_thunk_digest(digest);
     }
     if super::profile::base_profile_id(profile) != super::profile::PE_RESOURCE_CALLS_PROFILE {
@@ -612,7 +615,7 @@ fn source_digest_before_structure(profile: super::profile::ProfileId) -> &'stati
     derived
 }
 
-/// Row 84 also names the PE32 i386 import thunks a direct call reaches
+/// Rows 84 and 86 also name the PE32 i386 import thunks a direct call reaches
 /// (`CalleeSource::pe32_import_thunk`).
 fn pe32_thunk_digest(digest: &'static str) -> &'static str {
     static DIGESTS: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
