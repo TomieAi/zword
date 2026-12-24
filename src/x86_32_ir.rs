@@ -91,10 +91,13 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
         instruction,
         model_segments: schema_version >= I386_SEGMENT_IR_SCHEMA_VERSION,
     };
-    // LOOP, LOOPE, LOOPNE and JECXZ/JCXZ (IR schema 67) are conditional
-    // branches without a condition code, and INT3, INT, INT1 and UD2
-    // end the block as traps; both shapes fall outside the flow match
-    // below, so they lift first.
+    // LOOP, LOOPE, LOOPNE and JECXZ/JCXZ (IR schema 67) decrement or
+    // test the count register before branching, and INT3, INT, INT1
+    // and UD2 end the block as traps; both shapes fall outside the
+    // flow match below, so they lift first. LOOPE/LOOPNE carry a
+    // condition code in iced, so the generic conditional-branch arm
+    // excludes them: before schema 67 they stay opaque, which is
+    // what selects row 91 for a graph containing one.
     if schema_version >= I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION
         && let Some(effects) = lift_count_branch_or_trap(instruction)
     {
@@ -103,7 +106,8 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
     match instruction.flow_control() {
         FlowControl::ConditionalBranch
             if instruction.condition_code() != ConditionCode::None
-                && instruction.op0_kind() == OpKind::NearBranch32 =>
+                && instruction.op0_kind() == OpKind::NearBranch32
+                && !matches!(instruction.mnemonic(), Mnemonic::Loope | Mnemonic::Loopne) =>
         {
             return (
                 LiftStatus::Exact,
@@ -486,13 +490,15 @@ fn lift_count_branch_or_trap(instruction: &Instruction) -> Option<Vec<Effect>> {
     use Code::*;
     let (counter_bits, decrement, zero_flag) = match instruction.code() {
         Loop_rel8_32_ECX => (32, true, None),
-        Loop_rel8_16_CX => (16, true, None),
+        // The 67h address-size prefix selects the CX counter; iced
+        // names these by the 32-bit branch target, not the counter.
+        Loop_rel8_32_CX => (16, true, None),
         Loope_rel8_32_ECX => (32, true, Some(true)),
-        Loope_rel8_16_CX => (16, true, Some(true)),
+        Loope_rel8_32_CX => (16, true, Some(true)),
         Loopne_rel8_32_ECX => (32, true, Some(false)),
-        Loopne_rel8_16_CX => (16, true, Some(false)),
+        Loopne_rel8_32_CX => (16, true, Some(false)),
         Jecxz_rel8_32 => (32, false, None),
-        Jcxz_rel8_16 => (16, false, None),
+        Jcxz_rel8_32 => (16, false, None),
         _ => {
             let op = match instruction.mnemonic() {
                 Mnemonic::Int3 => X86SystemOp::Breakpoint,
@@ -3585,7 +3591,8 @@ mod tests {
             ("dec9", MultiplyTo, 80, Some(1), 1),               // fmulp st(1)
             ("d830", Divide, 32, None, 0),                      // fdiv dword ptr [eax]
             ("d838", DivideReverse, 32, None, 0),               // fdivr dword ptr [eax]
-            ("dcf9", DivideReverseTo, 80, Some(1), 0),          // fdivr st(1), st(0)
+            ("dcf1", DivideReverseTo, 80, Some(1), 0),          // fdivr st(1), st(0)
+            ("dcf9", DivideTo, 80, Some(1), 0),                 // fdiv st(1), st(0)
             ("def1", DivideReverseTo, 80, Some(1), 1),          // fdivrp st(1)
             ("def9", DivideTo, 80, Some(1), 1),                 // fdivp st(1)
             ("da00", AddInteger, 32, None, 0),                  // fiadd dword ptr [eax]
@@ -4580,6 +4587,9 @@ mod tests {
             "e0fe",       // loopne $
             "e3fe",       // jecxz $
             "67e3fe",     // jcxz $
+            "67e2fe",     // loop $ (cx counter)
+            "67e1fe",     // loope $ (cx counter)
+            "67e0fe",     // loopne $ (cx counter)
             "6660",       // pushaw
             "6661",       // popaw
             "c8100000",   // enter 0x10, 0
