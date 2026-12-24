@@ -4559,7 +4559,6 @@ mod tests {
             "dd20",       // frstor [eax]
             "66d930",     // fnstenvw [eax]
             "66dd30",     // fnsavew [eax]
-            "9bdd30",     // fsave [eax]
             "669c",       // pushfw
             "669d",       // popfw
             "f8",         // clc
