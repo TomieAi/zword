@@ -11260,7 +11260,7 @@ mod tests {
         );
         let text = output.decompilation.text();
         assert!(text.contains("xgetbv"), "{text}");
-        assert!(text.contains("pcmpistri"), "{text}");
+        assert!(text.contains("x86_packed_string_compare"), "{text}");
         assert!(!text.contains("__opaque"), "{text}");
     }
 

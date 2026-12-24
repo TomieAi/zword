@@ -654,6 +654,12 @@ impl LiteralSource for ItaniumNames<'_> {
         self.inner.constant_literals()?.string_window(address, max)
     }
 
+    fn writable_string_window(&self, address: u64, max: usize) -> Option<StringWindow> {
+        self.inner
+            .constant_literals()?
+            .writable_string_window(address, max)
+    }
+
     fn layer_string_window(&self, address: u64, max: usize) -> Option<StringWindow> {
         self.inner
             .constant_literals()?

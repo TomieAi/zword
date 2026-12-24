@@ -1465,7 +1465,12 @@ fn x86_core_access(
         Effect::X86CountBranch {
             counter, zero_flag, ..
         } => {
-            if counter.root != "rcx" || counter.low_bit != 0 || !matches!(counter.bits, 32 | 64) {
+            if counter.low_bit != 0
+                || !matches!(
+                    (counter.root.as_str(), counter.bits),
+                    ("rcx", 32 | 64) | ("ecx", 16 | 32)
+                )
+            {
                 return Err(SsaIssue::SourceSchema);
             }
             access.reads.insert(register(&counter.root));
