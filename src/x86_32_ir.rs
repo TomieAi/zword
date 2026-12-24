@@ -1516,12 +1516,15 @@ mod tests {
             ("dec1", AddTo, 80, Some(1), 1),                    // faddp st(1)
             ("d820", Subtract, 32, None, 0),                    // fsub dword ptr [eax]
             ("d828", SubtractReverse, 32, None, 0),             // fsubr dword ptr [eax]
-            ("dee9", SubtractReverseTo, 80, Some(1), 1),        // fsubrp st(1)
+            ("dee1", SubtractReverseTo, 80, Some(1), 1),        // fsubrp st(1)
+            ("dee9", SubtractTo, 80, Some(1), 1),               // fsubp st(1)
             ("d808", Multiply, 32, None, 0),                    // fmul dword ptr [eax]
             ("dec9", MultiplyTo, 80, Some(1), 1),               // fmulp st(1)
             ("d830", Divide, 32, None, 0),                      // fdiv dword ptr [eax]
             ("d838", DivideReverse, 32, None, 0),               // fdivr dword ptr [eax]
             ("dcf9", DivideReverseTo, 80, Some(1), 0),          // fdivr st(1), st(0)
+            ("def1", DivideReverseTo, 80, Some(1), 1),          // fdivrp st(1)
+            ("def9", DivideTo, 80, Some(1), 1),                 // fdivp st(1)
             ("da00", AddInteger, 32, None, 0),                  // fiadd dword ptr [eax]
             ("de28", SubtractReverseInteger, 16, None, 0),      // fisubr word ptr [eax]
             ("d810", Compare, 32, None, 0),                     // fcom dword ptr [eax]
