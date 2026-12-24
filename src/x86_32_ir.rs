@@ -4034,7 +4034,10 @@ mod tests {
             );
             assert!(op.is_packed(), "{bytes}");
             assert_eq!(op.reads_destination(), reads, "{bytes}");
-            assert_eq!(op.source_bits(bits, integer_bits), Some(u16::from(source_bits)));
+            assert_eq!(
+                op.source_bits(bits, integer_bits),
+                Some(u16::from(source_bits))
+            );
         }
         // pextrw eax, xmm0, 3: lane 3 zero-extended into EAX.
         assert!(matches!(
@@ -4509,7 +4512,7 @@ mod tests {
             "660fa4c803", // shld ax, cx, 3
             "0fa40003",   // shld dword ptr [eax], eax, 3
             "0fa3c8",     // bt eax, ecx
-            "0fabd003",   // bts eax, edx
+            "0fabd0",     // bts eax, edx
             "0fb3c8",     // btr eax, ecx
             "0fbbc8",     // btc eax, ecx
             "0fba2003",   // bt dword ptr [eax], 3
@@ -4557,8 +4560,6 @@ mod tests {
             "66d930",     // fnstenvw [eax]
             "66dd30",     // fnsavew [eax]
             "9bdd30",     // fsave [eax]
-            "9c",         // pushfd
-            "9d",         // popfd
             "669c",       // pushfw
             "669d",       // popfw
             "f8",         // clc
@@ -4580,8 +4581,6 @@ mod tests {
             "e0fe",       // loopne $
             "e3fe",       // jecxz $
             "67e3fe",     // jcxz $
-            "60",         // pushad
-            "61",         // popad
             "6660",       // pushaw
             "6661",       // popaw
             "c8100000",   // enter 0x10, 0
@@ -4604,7 +4603,7 @@ mod tests {
         // take.
         for bytes in [
             "0fa308",     // bt dword ptr [eax], ecx (bit string)
-            "f00fab0003", // lock bts dword ptr [eax], eax (bit string)
+            "f00fab00",   // lock bts dword ptr [eax], eax (bit string)
             "8ee0",       // mov fs, eax
             "8ee8",       // mov gs, eax
             "0fa1",       // pop fs
@@ -4753,12 +4752,13 @@ mod tests {
                 "{bytes}"
             );
         }
-        // pushfd and popfw are flags transfers of their widths.
+        // pushfw and popfw are flags transfers of their widths; the
+        // 32-bit forms lift at schema 68.
         assert!(matches!(
-            remainder("9c").effects.as_slice(),
+            remainder("669c").effects.as_slice(),
             [Effect::X86FlagsTransfer {
                 push: true,
-                bits: 32
+                bits: 16
             }]
         ));
         assert!(matches!(

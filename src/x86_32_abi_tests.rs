@@ -11,7 +11,7 @@ fn flow(instruction: &Instruction) -> &'static str {
         FlowControl::UnconditionalBranch => "branch",
         FlowControl::IndirectBranch => "indirect_branch",
         FlowControl::ConditionalBranch => "conditional_branch",
-        _ => "interrupt",
+        _ => "trap",
     }
 }
 

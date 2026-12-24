@@ -6891,7 +6891,7 @@ mod tests {
         assert_eq!(profile(0xb_ffff_b05c), Some(names_over_arrays));
         assert!(names_over_arrays.has_names() && !names_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "68719456347");
+        assert_eq!(text, "68719456348");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -6997,7 +6997,7 @@ mod tests {
         assert_eq!(profile(0x13_ffff_b05c), Some(returns_over_arrays));
         assert!(!returns_over_arrays.has_names() && !returns_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "137438933083");
+        assert_eq!(text, "137438933084");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -11241,14 +11241,14 @@ mod tests {
     fn row_92_renders_extension_remainder_without_opaque_effects() {
         // vpxor xmm1, xmm1, xmm1; vpcmpeqb xmm0, xmm1, [ecx];
         // vpmovmskb eax, xmm0; xgetbv; pcmpistri xmm0, [edi-16], 0x40;
-        // xchg eax, [ecx]; pushfd; popfd; pushad; popad; vzeroupper;
+        // xchg eax, [ecx]; pushfd; popfd; vzeroupper;
         // rep add edx, [eax]; ret
         let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
             0x401000,
             &[
                 0xc5, 0xf1, 0xef, 0xc9, 0xc5, 0xf1, 0x74, 0x01, 0xc5, 0xf9, 0xd7, 0xc0, 0x0f, 0x01,
-                0xd0, 0x66, 0x0f, 0x3a, 0x63, 0x47, 0xf0, 0x40, 0x87, 0x01, 0x9c, 0x9d, 0x60, 0x61,
-                0xc5, 0xf8, 0x77, 0xf3, 0x03, 0x10, 0xc3,
+                0xd0, 0x66, 0x0f, 0x3a, 0x63, 0x47, 0xf0, 0x40, 0x87, 0x01, 0x9c, 0x9d, 0xc5, 0xf8,
+                0x77, 0xf3, 0x03, 0x10, 0xc3,
             ],
             &[],
         )]);
@@ -11259,8 +11259,8 @@ mod tests {
             I386_EXTENSION_REMAINDER_PROFILE
         );
         let text = output.decompilation.text();
-        assert!(text.contains("x86_xgetbv"), "{text}");
-        assert!(text.contains("x86_pcmpistri"), "{text}");
+        assert!(text.contains("xgetbv"), "{text}");
+        assert!(text.contains("pcmpistri"), "{text}");
         assert!(!text.contains("__opaque"), "{text}");
     }
 

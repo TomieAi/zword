@@ -2965,7 +2965,7 @@ mod packed_remainder_tests {
         // paddsb/psubusb saturate at the lane ends.
         assert_eq!(
             run(SignedSaturatingAdd, 0x7f80, 0x7fff, 8) & 0xffff,
-            assemble(&[0xff, 0x7f], 8)
+            assemble(&[0x80, 0x7f], 8)
         );
         assert_eq!(
             run(UnsignedSaturatingSubtract, 0x0005, 0x0500, 8) & 0xffff,
