@@ -449,6 +449,164 @@ fn pe_x86_64_lea_prints_utf16_and_byte_strings() {
     );
 }
 
+#[test]
+fn pe_i386_stored_string_pointers_print_as_literals() {
+    // .rdata at 0x3000: "greeting" at 0x3010 (named `_greeting`) and
+    // L"Shell" at 0x3020. The stores are not call arguments: from IR
+    // schema 65 a 32-bit constant is a whole pointer, so it prints as
+    // the string it points at, keeping name and address in the comment.
+    let mut rdata = vec![0_u8; 0x10];
+    rdata.extend_from_slice(b"greeting\0");
+    rdata.resize(0x20, 0);
+    for unit in "Shell".encode_utf16() {
+        rdata.extend_from_slice(&unit.to_le_bytes());
+    }
+    rdata.extend_from_slice(&[0, 0]);
+    let image = Image {
+        sections: vec![Section {
+            start: 0x3000,
+            bytes: rdata,
+            pure: false,
+        }],
+        wide: true,
+        data: vec![(0x3010, 9, "_greeting")],
+        functions: vec![],
+    };
+    let stored = graph(
+        "pe",
+        "i386",
+        0x1000,
+        &[
+            ("c74424fc10300000", "next"), // mov dword ptr [esp-4], 0x3010
+            ("c74424f820300000", "next"), // mov dword ptr [esp-8], 0x3020
+            ("9f", "next"),               // lahf (selects row 89)
+            ("c3", "return"),
+        ],
+    );
+    let printed = text(&run(&stored, &image));
+    assert!(
+        printed.contains("(uint32_t)\"greeting\" /* _greeting 0x3010 */"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("(uint32_t)L\"Shell\" /* 0x3020 */"),
+        "{printed}"
+    );
+    // Without the schema 65 instruction the graph keeps its earlier
+    // profile and the addresses, as stored artifacts have them.
+    let earlier = graph(
+        "pe",
+        "i386",
+        0x1000,
+        &[
+            ("c74424fc10300000", "next"),
+            ("c74424f820300000", "next"),
+            ("c3", "return"),
+        ],
+    );
+    let printed = text(&run(&earlier, &image));
+    assert!(
+        printed.contains("0x3010") && !printed.contains("greeting\""),
+        "{printed}"
+    );
+}
+
+/// An image whose strings sit in writable data, as a PE32 linker that
+/// merged them there leaves them: no read-only string section answers.
+struct WritableImage {
+    sections: Vec<Section>,
+}
+
+impl CalleeSource for WritableImage {
+    fn constant_literals(&self) -> Option<&dyn LiteralSource> {
+        Some(self)
+    }
+}
+
+impl LiteralSource for WritableImage {
+    fn string_window(&self, _address: u64, _max: usize) -> Option<StringWindow> {
+        None
+    }
+
+    fn writable_string_window(&self, address: u64, max: usize) -> Option<StringWindow> {
+        let section = self.sections.iter().find(|section| {
+            (section.start..section.start + section.bytes.len() as u64).contains(&address)
+        })?;
+        let at = (address - section.start) as usize;
+        Some(StringWindow {
+            bytes: section.bytes[at..section.bytes.len().min(at + max)].to_vec(),
+            previous: at.checked_sub(1).map(|before| section.bytes[before]),
+            pure: section.pure,
+            wide: true,
+        })
+    }
+
+    fn data_symbol(&self, _address: u64) -> Option<(u64, String)> {
+        None
+    }
+}
+
+#[test]
+fn pe_i386_writable_string_pointers_print_as_literals() {
+    // Writable data at 0x4a9000: "macho_define" at 0x4a9010 and
+    // L"Shell" at 0x4a9020, stored rather than passed. From IR schema
+    // 65 they print as literals with the address in the comment, as
+    // IDA's constant-string pseudocode shows them; the initial
+    // contents are observed, their staying so is the assumption.
+    let mut data = vec![0_u8; 0x10];
+    data.extend_from_slice(b"macho_define\0");
+    data.resize(0x20, 0);
+    for unit in "Shell".encode_utf16() {
+        data.extend_from_slice(&unit.to_le_bytes());
+    }
+    data.extend_from_slice(&[0, 0]);
+    let image = WritableImage {
+        sections: vec![Section {
+            start: 0x4a9000,
+            bytes: data,
+            pure: false,
+        }],
+    };
+    let stored = graph(
+        "pe",
+        "i386",
+        0x1000,
+        &[
+            ("c74424fc10904a00", "next"), // mov dword ptr [esp-4], 0x4a9010
+            ("c74424f820904a00", "next"), // mov dword ptr [esp-8], 0x4a9020
+            ("9f", "next"),               // lahf (selects row 89)
+            ("c3", "return"),
+        ],
+    );
+    let printed = text(&run(&stored, &image));
+    assert!(
+        printed.contains("(uint32_t)\"macho_define\" /* 0x4a9010 */"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("(uint32_t)L\"Shell\" /* 0x4a9020 */"),
+        "{printed}"
+    );
+    // Without the schema 65 instruction the writable bytes are not
+    // read as a string and the addresses stand, as stored artifacts
+    // have them.
+    let earlier = graph(
+        "pe",
+        "i386",
+        0x1000,
+        &[
+            ("c74424fc10904a00", "next"),
+            ("c74424f820904a00", "next"),
+            ("c3", "return"),
+        ],
+    );
+    let printed = text(&run(&earlier, &image));
+    assert!(
+        printed.contains("0x4a9010") && !printed.contains("macho_define\""),
+        "{printed}"
+    );
+}
+
 fn window(bytes: &[u8], previous: Option<u8>, pure: bool) -> StringWindow {
     StringWindow {
         bytes: bytes.to_vec(),

@@ -108,6 +108,87 @@ pub const I386_SSE_SCALAR_IR_SCHEMA_VERSION: u32 = 62;
 /// lower number gated with `>=` would change the sealed rows that select
 /// schemas 60 to 62.
 pub const I386_X87_IR_SCHEMA_VERSION: u32 = 63;
+/// Legacy SSE packed operations in 32-bit x86 code (`x86_32_ir`): the
+/// 128-bit moves and logic, MOVD/MOVQ, the half moves and shuffles, the
+/// packed integer arithmetic, the packed conversions of IR schema 48 and
+/// the packed floating-point arithmetic `Effect::X86Float` models. The
+/// MMX forms and the VEX and EVEX encodings stay opaque. Every other
+/// architecture lifts as under schema 63, and 32-bit x86 as under schema
+/// 63 apart from these instructions. The number follows 63 for the reason
+/// 63 follows 62: a lower number gated with `>=` would change the sealed
+/// rows that select schemas 60 to 63.
+pub const I386_SSE_PACKED_IR_SCHEMA_VERSION: u32 = 64;
+/// One-operand multiply and divide, the string instructions and LAHF in
+/// 32-bit x86 code (`x86_32_ir`): MUL/IMUL/DIV/IDIV at 8, 16 and 32 bits
+/// as `Effect::X86WideMultiply`/`Effect::X86Divide` with 32-bit roots,
+/// MOVS/STOS/LODS/CMPS/SCAS with REP/REPE/REPNE as `Effect::X86String`
+/// with 32-bit addressing, LOCK on the memory read-modify-write forms,
+/// CLD/STD and LAHF. PUSHFD/POPFD stay opaque. Every other architecture
+/// lifts as under schema 64, and 32-bit x86 as under schema 64 apart
+/// from these instructions. The number follows 64 for the reason 64
+/// follows 63: a lower number gated with `>=` would change the sealed
+/// rows that select schemas 60 to 64.
+pub const I386_WIDE_STRING_IR_SCHEMA_VERSION: u32 = 65;
+/// The remaining legacy packed SSE operations in 32-bit x86 code
+/// (`x86_32_ir`): the unpacks, PINSRB/W/D and PEXTRB/D, PMOVMSKB and
+/// MOVMSKPS/PD, PALIGNR, the packed integer compares, minima and maxima,
+/// saturating arithmetic, packs, PMULHW/PMULHUW, PMADDWD, PSADBW,
+/// PAVGB/W, PSHUFB and the register-count lane shifts as
+/// `Value::PackedBinary` or lane expressions, MOVNTPS/PD/DQ as plain
+/// stores, STMXCSR/LDMXCSR on the `mxcsr`/`mxcsr_status`
+/// pseudo-registers, and CMPPS/PD/SS/SD with all eight imm8 predicates
+/// as `Effect::X86Float` compare masks. The MMX forms (whose registers
+/// alias the x87 stack and its tag word), the SSSE3/SSE4.1 forms not
+/// named here and the VEX and EVEX encodings stay opaque. Every other
+/// architecture lifts as under schema 65, and 32-bit x86 as under schema
+/// 65 apart from these instructions. The number follows 65 for the reason
+/// 65 follows 64: a lower number gated with `>=` would change the sealed
+/// rows that select schemas 60 to 65.
+pub const I386_PACKED_REMAINDER_IR_SCHEMA_VERSION: u32 = 66;
+/// The integer and legacy remainder in 32-bit x86 code (`x86_32_ir`):
+/// ROL/ROR/RCL/RCR and SHLD/SHRD, BT/BTS/BTR/BTC (a register bit index
+/// only with a register target; the memory bit-string form stays
+/// opaque), BSWAP, XADD and CMPXCHG with and without LOCK (CMPXCHG8B
+/// stays opaque), segment selector moves, pushes and pops on the
+/// `seg_es`/`seg_cs`/`seg_ss`/`seg_ds`/`seg_fs`/`seg_gs`
+/// pseudo-registers (loading FS or GS stays opaque: it reloads a
+/// segment base the IR tracks), LES/LDS/LSS, the x87 environment and
+/// state save/restore forms (FXSAVE/FXRSTOR stay opaque: they also
+/// save the XMM registers and MXCSR), PUSHFD/POPFD and PUSHFW/POPFW as
+/// `Effect::X86FlagsTransfer`, CLC/STC/CMC, XLAT, CPUID and RDTSC,
+/// INT3, INT imm8 (INT 29h as the Windows fast-fail) and UD2 as trap
+/// effects, LOOP/LOOPE/LOOPNE/JECXZ/JCXZ, PUSHAD/POPAD, ENTER with
+/// nesting level zero, and the PAUSE/fence/prefetch hints. The BCD
+/// adjusts (AAA/AAS/DAA/DAS), the privileged and far-transfer forms
+/// (HLT, IN/OUT, CLI/STI, LJMP/LCALL/RETF, LES's FS/GS kin LFS/LGS,
+/// ARPL, BOUND, LAR/LSL, control and debug register moves) and
+/// INTO stay opaque. Every other architecture lifts as under schema
+/// 66, and 32-bit x86 as under schema 66 apart from these
+/// instructions. The number follows 66 for the reason 66 follows 65:
+/// a lower number gated with `>=` would change the sealed rows that
+/// select schemas 60 to 66.
+pub const I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION: u32 = 67;
+/// The extension remainder in 32-bit x86 code (`x86_32_ir`): the
+/// 128-bit VEX forms of the packed logic, add, subtract and compare
+/// operations, VPMOVMSKB, the VMOVDQA/VMOVDQU/VMOVAPS/VMOVUPS moves
+/// and VZEROUPPER (the 256-bit YMM forms and the EVEX encodings stay
+/// opaque: no root here names the upper lanes), XGETBV as
+/// `X86SystemOp::Xgetbv`, the SSE4.2 packed string compares
+/// PCMPISTRI/PCMPISTRM/PCMPESTRI/PCMPESTRM as
+/// `Effect::X86PackedStringCompare`, memory XCHG with its implicit
+/// LOCK, PUSHFD/POPFD and PUSHAD/POPAD (schema 67 matched the 16-bit
+/// mnemonic names only, so the 32-bit forms stayed opaque there; the
+/// repair is gated here so the sealed schema 67 rows keep their
+/// bytes), and a REP/REPNE prefix on a form that takes no repeat,
+/// which the processor ignores (BND and REPZ on transfers already
+/// lift as the plain transfer at every schema). The privileged and
+/// far forms, the BCD adjusts, the memory bit-string BT forms and
+/// the memory rotate/shift by CL stay opaque. Every other
+/// architecture lifts as under schema 67, and 32-bit x86 as under
+/// schema 67 apart from these instructions. The number follows 67
+/// for the reason 67 follows 66: a lower number gated with `>=`
+/// would change the sealed rows that select schemas 60 to 67.
+pub const I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION: u32 = 68;
 
 /// The pseudo-register holding the whole x87 register stack (IR schema
 /// 63): the eight 80-bit registers, the TOP pointer and the tag word as
@@ -192,5 +273,10 @@ pub const fn supports_schema(version: u32) -> bool {
             | ARM32_INDIRECT_IR_SCHEMA_VERSION
             | I386_SSE_SCALAR_IR_SCHEMA_VERSION
             | I386_X87_IR_SCHEMA_VERSION
+            | I386_SSE_PACKED_IR_SCHEMA_VERSION
+            | I386_WIDE_STRING_IR_SCHEMA_VERSION
+            | I386_PACKED_REMAINDER_IR_SCHEMA_VERSION
+            | I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION
+            | I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION
     )
 }

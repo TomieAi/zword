@@ -20,6 +20,7 @@ fn multiply(multiplier: Value, bits: u16, signed: bool) -> Effect {
         multiplier,
         bits,
         signed,
+        address_bits: 64,
     }
 }
 
@@ -28,6 +29,7 @@ fn divide(divisor: Value, bits: u16, signed: bool) -> Effect {
         divisor,
         bits,
         signed,
+        address_bits: 64,
     }
 }
 

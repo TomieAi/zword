@@ -315,6 +315,7 @@ fn control_of(instruction: &InstructionIr) -> Control {
             | Effect::MipsReturn { .. } => Control::Return,
             Effect::X86System {
                 op: X86SystemOp::UndefinedOpcode | X86SystemOp::FastFail,
+                ..
             }
             | Effect::Aarch64Trap { .. } => Control::Trap,
             _ => continue,
@@ -659,7 +660,10 @@ impl Cfg {
                             matches!(
                                 effect,
                                 Effect::X86System {
-                                    op: X86SystemOp::Breakpoint | X86SystemOp::Halt
+                                    op: X86SystemOp::Breakpoint
+                                        | X86SystemOp::Halt
+                                        | X86SystemOp::Interrupt { .. },
+                                    ..
                                 } | Effect::Call { .. }
                                     | Effect::AbiCall { .. }
                             ) || matches!(
@@ -1263,18 +1267,21 @@ impl<S: Sink> Lower<'_, S> {
 
     /// CMPXCHG with a memory destination (`X86CompareExchange`) in one
     /// thread, as `compare_and_swap` gives CAS: load the element and compare
-    /// the low bits of RAX with it as CMP does (the flags); store the source
-    /// when they are equal, otherwise the element back, as the instruction
-    /// writes it either way; RAX keeps its value when they are equal and
-    /// otherwise receives the element, a 32-bit one clearing its upper half
-    /// and an 8- or 16-bit one only its low bits. All inputs are read before
-    /// the instruction. LOCK's atomicity is not represented. Returns false
-    /// for a register destination, which stays an effect.
+    /// the low bits of the accumulator (RAX, or EAX at `address_bits` 32)
+    /// with it as CMP does (the flags); store the source when they are
+    /// equal, otherwise the element back, as the instruction writes it
+    /// either way; the accumulator keeps its value when they are equal and
+    /// otherwise receives the element, a 32-bit one clearing the upper
+    /// half of RAX and an 8- or 16-bit one only its low bits. All inputs
+    /// are read before the instruction. LOCK's atomicity is not
+    /// represented. Returns false for a register destination, which stays
+    /// an effect.
     fn compare_exchange(
         &mut self,
         destination: &Location,
         source: &Value,
         bits: u16,
+        address_bits: u8,
     ) -> Result<bool, Stop> {
         let Location::Memory {
             address,
@@ -1283,13 +1290,19 @@ impl<S: Sink> Lower<'_, S> {
         else {
             return Ok(false);
         };
-        if !matches!(bits, 8 | 16 | 32 | 64) || *width != bits {
+        if !matches!(bits, 8 | 16 | 32 | 64)
+            || *width != bits
+            || !matches!(address_bits, 32 | 64)
+            || (address_bits == 32 && bits == 64)
+        {
             return Err(Stop::Malformed);
         }
         let whole = RegisterSlice {
-            root: "rax".into(),
+            root: crate::ir::x86_implicit_root(address_bits, "rax")
+                .unwrap()
+                .into(),
             low_bit: 0,
-            bits: 64,
+            bits: address_bits,
         };
         let rax = self.read_slice(&whole)?;
         let accumulator = self.fit(rax, bits)?;
@@ -1338,8 +1351,9 @@ impl<S: Sink> Lower<'_, S> {
             Class::Int,
             Basis::Derived,
         )?;
+        let root_bits = u16::from(address_bits);
         let loaded = if bits >= 32 {
-            self.fit(old, 64)?
+            self.fit(old, root_bits)?
         } else {
             self.sink.emit(
                 Op::Insert {
@@ -1347,7 +1361,7 @@ impl<S: Sink> Lower<'_, S> {
                     into: rax.id,
                     v: old.id,
                 },
-                64,
+                root_bits,
                 Class::Int,
                 Basis::Derived,
             )?
@@ -1358,7 +1372,7 @@ impl<S: Sink> Lower<'_, S> {
                 t: rax.id,
                 f: loaded.id,
             },
-            64,
+            root_bits,
             Class::Int,
             Basis::Derived,
         )?;
@@ -2314,6 +2328,7 @@ impl<S: Sink> Lower<'_, S> {
             }
             Effect::X86System {
                 op: X86SystemOp::UndefinedOpcode | X86SystemOp::FastFail,
+                ..
             }
             | Effect::Aarch64Trap { .. } => Ok(true),
             _ => Ok(false),
@@ -2356,6 +2371,8 @@ impl<S: Sink> Lower<'_, S> {
                     | X86SystemOp::LinuxSystemCall
                     | X86SystemOp::Breakpoint
                     | X86SystemOp::Halt
+                    | X86SystemOp::Interrupt { .. },
+                ..
             } | Effect::Aarch64System { .. }
                 | Effect::Aarch64LoadTag { .. }
                 | Effect::Arm32System { .. }
@@ -2637,8 +2654,9 @@ impl<S: Sink> Lower<'_, S> {
                 destination,
                 source,
                 bits,
+                address_bits,
             } => {
-                if self.compare_exchange(destination, source, *bits)? {
+                if self.compare_exchange(destination, source, *bits, *address_bits)? {
                     Ok(())
                 } else {
                     self.intrinsic_effect(effect)
@@ -3072,16 +3090,26 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             reads.insert(Variable::Memory);
             writes.push(Variable::Memory);
         }
-        Effect::X86Divide { divisor, bits, .. } => {
-            if !matches!(bits, 8 | 16 | 32 | 64) {
+        Effect::X86Divide {
+            divisor,
+            bits,
+            address_bits,
+            ..
+        } => {
+            if !matches!(bits, 8 | 16 | 32 | 64)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *bits == 64)
+            {
                 return Err(Stop::Malformed);
             }
+            let accumulator = crate::ir::x86_implicit_root(*address_bits, "rax").unwrap();
+            let high = crate::ir::x86_implicit_root(*address_bits, "rdx").unwrap();
             value_reads([divisor], &mut reads)?;
-            reads.insert(register("rax"));
-            writes.push(register("rax"));
+            reads.insert(register(accumulator));
+            writes.push(register(accumulator));
             if *bits != 8 {
-                reads.insert(register("rdx"));
-                writes.push(register("rdx"));
+                reads.insert(register(high));
+                writes.push(register(high));
             }
             writes.push(Variable::Flags);
         }
@@ -3124,7 +3152,7 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             }
             value_reads([source], &mut reads)?;
             let root = register(&slice.root);
-            if !op.to_integer() && !op.is_packed() {
+            if op.reads_destination() {
                 reads.insert(root.clone());
             }
             reads.insert(register("mxcsr"));
@@ -3191,10 +3219,7 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             if op.writes_flags() {
                 writes.push(Variable::Flags);
             }
-            if matches!(
-                op,
-                crate::ir::X87Op::LoadControl | crate::ir::X87Op::Initialize
-            ) {
+            if op.writes_control() {
                 writes.push(register(crate::ir::X87_CONTROL));
             }
             if op.writes_status() {
@@ -3202,19 +3227,27 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             }
         }
         Effect::X86WideMultiply {
-            multiplier, bits, ..
+            multiplier,
+            bits,
+            address_bits,
+            ..
         } => {
-            if !matches!(bits, 8 | 16 | 32 | 64) {
+            if !matches!(bits, 8 | 16 | 32 | 64)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *bits == 64)
+            {
                 return Err(Stop::Malformed);
             }
+            let accumulator = crate::ir::x86_implicit_root(*address_bits, "rax").unwrap();
+            let high = crate::ir::x86_implicit_root(*address_bits, "rdx").unwrap();
             value_reads([multiplier], &mut reads)?;
-            reads.insert(register("rax"));
-            writes.push(register("rax"));
+            reads.insert(register(accumulator));
+            writes.push(register(accumulator));
             if *bits != 8 {
                 if *bits == 16 {
-                    reads.insert(register("rdx"));
+                    reads.insert(register(high));
                 }
-                writes.push(register("rdx"));
+                writes.push(register(high));
             }
             writes.push(Variable::Flags);
         }
@@ -3439,10 +3472,14 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             reads.insert(variable.clone());
             writes.push(variable);
         }
-        Effect::X86LoadAh => {
+        Effect::X86LoadAh { address_bits } => {
+            if !matches!(address_bits, 32 | 64) {
+                return Err(Stop::Malformed);
+            }
+            let accumulator = crate::ir::x86_implicit_root(*address_bits, "rax").unwrap();
             reads.insert(Variable::Flags);
-            reads.insert(register("rax"));
-            writes.push(register("rax"));
+            reads.insert(register(accumulator));
+            writes.push(register(accumulator));
         }
         Effect::X86RotateCarry {
             destination,
@@ -3479,13 +3516,18 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             destination,
             source,
             bits,
+            address_bits,
         } => {
-            if !matches!(bits, 8 | 16 | 32 | 64) || !width_matches(destination, *bits) {
+            if !matches!(bits, 8 | 16 | 32 | 64)
+                || !width_matches(destination, *bits)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *bits == 64)
+            {
                 return Err(Stop::Malformed);
             }
             value_reads([source], &mut reads)?;
             let target = location_variable(destination, &mut reads);
-            let rax = register("rax");
+            let rax = register(crate::ir::x86_implicit_root(*address_bits, "rax").unwrap());
             reads.insert(target.clone());
             reads.insert(rax.clone());
             if target != rax {
@@ -3497,10 +3539,16 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             op,
             element_bits,
             repeat,
+            address_bits,
         } => {
-            if !matches!(element_bits, 8 | 16 | 32 | 64) || !repeat.valid_for(*op) {
+            if !matches!(element_bits, 8 | 16 | 32 | 64)
+                || !repeat.valid_for(*op)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *element_bits == 64)
+            {
                 return Err(Stop::Malformed);
             }
+            let root = |name: &str| crate::ir::x86_implicit_root(*address_bits, name).unwrap();
             let mut update = |root: &str, reads: &mut BTreeSet<Variable>| {
                 reads.insert(register(root));
                 writes.push(register(root));
@@ -3511,18 +3559,18 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             }
             reads.insert(Variable::Memory);
             if op.reads_source_index() {
-                update("rsi", &mut reads);
+                update(root("rsi"), &mut reads);
             }
             if op.reads_destination_index() {
-                update("rdi", &mut reads);
+                update(root("rdi"), &mut reads);
             }
             if *repeat != X86Repeat::None {
-                update("rcx", &mut reads);
+                update(root("rcx"), &mut reads);
             }
             if *op == X86StringOp::Load {
-                update("rax", &mut reads);
+                update(root("rax"), &mut reads);
             } else if op.reads_accumulator() {
-                reads.insert(register("rax"));
+                reads.insert(register(root("rax")));
             }
             if op.writes_memory() {
                 writes.push(Variable::Memory);
@@ -3531,13 +3579,37 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
                 writes.push(Variable::Flags);
             }
         }
-        Effect::X86System { op } => match op {
+        Effect::X86System { op, address_bits } => match op {
             X86SystemOp::Cpuid => {
-                reads.insert(register("rax"));
-                reads.insert(register("rcx"));
-                writes.extend(["rax", "rbx", "rcx", "rdx"].map(register));
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(Stop::Malformed);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                reads.insert(root("rax"));
+                reads.insert(root("rcx"));
+                writes.extend(["rax", "rbx", "rcx", "rdx"].map(root));
             }
-            X86SystemOp::Rdtsc => writes.extend(["rax", "rdx"].map(register)),
+            X86SystemOp::Rdtsc => {
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(Stop::Malformed);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                writes.extend(["rax", "rdx"].map(root));
+            }
+            X86SystemOp::Xgetbv => {
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(Stop::Malformed);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                reads.insert(root("rcx"));
+                writes.extend(["rax", "rdx"].map(root));
+            }
             X86SystemOp::Syscall => {
                 reads.extend(["rax", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rsp"].map(register));
                 reads.insert(Variable::Memory);
@@ -3563,8 +3635,47 @@ fn effect_access(effect: &Effect) -> Result<(BTreeSet<Variable>, Vec<Variable>),
             X86SystemOp::Breakpoint
             | X86SystemOp::UndefinedOpcode
             | X86SystemOp::Halt
-            | X86SystemOp::FastFail => {}
+            | X86SystemOp::FastFail
+            | X86SystemOp::Interrupt { .. } => {}
         },
+        // PUSHFD/POPFD (IR schema 67): the flags word through the stack.
+        // The pushed word's system bits are untracked, so memory receives
+        // an undetermined value; a pop leaves the arithmetic flags and
+        // DF undetermined.
+        Effect::X86FlagsTransfer { push, bits } => {
+            if !matches!(bits, 16 | 32) {
+                return Err(Stop::Malformed);
+            }
+            reads.insert(register("esp"));
+            writes.push(register("esp"));
+            if *push {
+                reads.insert(Variable::Flags);
+                reads.insert(Variable::DirectionFlag);
+                writes.push(Variable::Memory);
+            } else {
+                reads.insert(Variable::Memory);
+                writes.push(Variable::Flags);
+                writes.push(Variable::DirectionFlag);
+            }
+        }
+        // PCMPISTRI and kin (IR schema 68): the operands and, for the
+        // explicit forms, the lengths in EAX and EDX are read; ECX or
+        // XMM0 and the arithmetic flags are written.
+        Effect::X86PackedStringCompare {
+            explicit,
+            mask,
+            left,
+            right,
+            ..
+        } => {
+            value_reads([left, right], &mut reads)?;
+            if *explicit {
+                reads.insert(register("eax"));
+                reads.insert(register("edx"));
+            }
+            writes.push(register(if *mask { "xmm0" } else { "ecx" }));
+            writes.push(Variable::Flags);
+        }
         Effect::Aarch64LoadTag {
             base, destination, ..
         } => {

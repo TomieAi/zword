@@ -286,16 +286,19 @@ pub(crate) fn legacy_fixtures() -> Vec<(String, FunctionIr)> {
                     multiplier: read_bits("rax", 8),
                     bits: 8,
                     signed: false,
+                    address_bits: 64,
                 },
                 Effect::X86WideMultiply {
                     multiplier: constant(9),
                     bits: 16,
                     signed: true,
+                    address_bits: 64,
                 },
                 Effect::X86WideMultiply {
                     multiplier: constant(9),
                     bits: 32,
                     signed: false,
+                    address_bits: 64,
                 },
             ],
         )]),
@@ -488,6 +491,7 @@ pub(crate) fn legacy_fixtures() -> Vec<(String, FunctionIr)> {
                 vec![
                     Effect::X86System {
                         op: X86SystemOp::Syscall,
+                        address_bits: 64,
                     },
                     bounded_opaque(&["rax", "rcx", "r11"], true, true),
                 ],
@@ -517,32 +521,39 @@ pub(crate) fn legacy_fixtures() -> Vec<(String, FunctionIr)> {
                     destination: memory(absolute(0x2000), 64),
                     source: read("rcx"),
                     bits: 64,
+                    address_bits: 64,
                 },
                 Effect::X86CompareExchange {
                     destination: location("rax", 0, 64),
                     source: read("rcx"),
                     bits: 64,
+                    address_bits: 64,
                 },
                 Effect::X86String {
                     op: X86StringOp::Move,
                     element_bits: 8,
                     repeat: X86Repeat::Count,
+                    address_bits: 64,
                 },
                 Effect::X86String {
                     op: X86StringOp::Scan,
                     element_bits: 8,
                     repeat: X86Repeat::WhileNotEqual,
+                    address_bits: 64,
                 },
                 Effect::X86String {
                     op: X86StringOp::Load,
                     element_bits: 32,
                     repeat: X86Repeat::None,
+                    address_bits: 64,
                 },
                 Effect::X86System {
                     op: X86SystemOp::Cpuid,
+                    address_bits: 64,
                 },
                 Effect::X86System {
                     op: X86SystemOp::Rdtsc,
+                    address_bits: 64,
                 },
                 Effect::X86RotateCarry {
                     destination: location("rbx", 0, 32),
@@ -557,7 +568,7 @@ pub(crate) fn legacy_fixtures() -> Vec<(String, FunctionIr)> {
                     left: false,
                     bits: 64,
                 },
-                Effect::X86LoadAh,
+                Effect::X86LoadAh { address_bits: 64 },
                 Effect::X86CountBranch {
                     target: 0,
                     counter: slice("rcx", 0, 64),
@@ -579,6 +590,7 @@ pub(crate) fn legacy_fixtures() -> Vec<(String, FunctionIr)> {
                     op: X86StringOp::Store,
                     element_bits: 8,
                     repeat: X86Repeat::None,
+                    address_bits: 64,
                 },
             ],
         )]),
@@ -2154,6 +2166,7 @@ impl Generator {
                         multiplier: self.value(bits, 1),
                         bits,
                         signed: self.rng.below(2) == 0,
+                        address_bits: 64,
                     }],
                 )
             }
@@ -2399,6 +2412,7 @@ mod compare_exchange {
                             location: Box::new(location("rcx", 0, bits as u8)),
                         },
                         bits,
+                        address_bits: 64,
                     },
                 ],
             ),
@@ -2447,6 +2461,7 @@ mod compare_exchange {
                     location: Box::new(location("rcx", 0, bits as u8)),
                 },
                 bits,
+                address_bits: 64,
             };
             let ir = straight_line(vec![
                 instruction(
@@ -2513,6 +2528,7 @@ mod compare_exchange {
                     destination: location("rbx", 0, 64),
                     source: read("rcx"),
                     bits: 64,
+                    address_bits: 64,
                 },
                 write("rdx", read("rbx")),
                 Effect::Return { stack_pop_bytes: 0 },
@@ -2585,10 +2601,12 @@ fn bit_test_updates_and_system_calls_agree_with_the_evaluator() {
                     write("rbx", constant(7)),
                     Effect::X86System {
                         op: X86SystemOp::WindowsSystemCall,
+                        address_bits: 64,
                     },
                     write("rsi", read("rbx")),
                     Effect::X86System {
                         op: X86SystemOp::LinuxSystemCall,
+                        address_bits: 64,
                     },
                     write("rdi", read("rsi")),
                 ],
@@ -2606,7 +2624,13 @@ fn bit_test_updates_and_system_calls_agree_with_the_evaluator() {
 
 #[test]
 fn system_calls_define_what_their_kernel_conventions_leave_undetermined() {
-    let access = |op| effect_access(&Effect::X86System { op }).expect("modeled");
+    let access = |op| {
+        effect_access(&Effect::X86System {
+            op,
+            address_bits: 64,
+        })
+        .expect("modeled")
+    };
     let reg = |root: &str| Variable::Register { root: root.into() };
     // Windows x64 system service: the volatile registers of the Microsoft
     // x64 convention, the flags and memory.
@@ -2694,6 +2718,7 @@ fn both_x86_64_conventions_return_with_the_direction_flag_clear() {
                     op: X86StringOp::Move,
                     element_bits: 8,
                     repeat: X86Repeat::None,
+                    address_bits: 64,
                 },
             ],
         )]);

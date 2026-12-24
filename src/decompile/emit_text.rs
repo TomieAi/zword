@@ -4561,7 +4561,7 @@ impl Printer<'_> {
                     continue;
                 }
                 let name = function.var_name(var);
-                let shown = (name == register.root && !op.to_integer() && !op.is_packed())
+                let shown = (name == register.root && op.reads_destination())
                     || matches!(name.as_str(), "mxcsr" | "mxcsr_status");
                 if !shown {
                     continue;

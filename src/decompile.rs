@@ -1008,7 +1008,8 @@ fn render_instructions(
                     divisor,
                     bits,
                     signed,
-                } => match expression.x86_divide(divisor, *bits, *signed) {
+                    address_bits,
+                } => match expression.x86_divide(divisor, *bits, *signed, *address_bits) {
                     Some(text) => text,
                     None => {
                         output.result.unknown(
@@ -1041,7 +1042,8 @@ fn render_instructions(
                     multiplier,
                     bits,
                     signed,
-                } => expression.x86_multiply(multiplier, *bits, *signed),
+                    address_bits,
+                } => expression.x86_multiply(multiplier, *bits, *signed, *address_bits),
                 Effect::X86Endbranch => "x86_endbranch64();".to_owned(),
                 Effect::Aarch64Float {
                     op,
@@ -1342,8 +1344,12 @@ fn render_instructions(
                     let prior = expression.read(&variable);
                     assignment(binding, format!("x86_{update}_{flag}({prior})"))
                 }
-                Effect::X86LoadAh => {
-                    let rax = expression.read(&Variable::Register { root: "rax".into() });
+                Effect::X86LoadAh { address_bits } => {
+                    let accumulator =
+                        crate::ir::x86_implicit_root(*address_bits, "rax").unwrap_or("rax");
+                    let rax = expression.read(&Variable::Register {
+                        root: accumulator.into(),
+                    });
                     let flags = expression.read(&Variable::Flags);
                     assignment(
                         binding,
@@ -1386,17 +1392,25 @@ fn render_instructions(
                     destination,
                     source,
                     bits,
+                    address_bits,
                 } => {
-                    // Outputs are the destination, RAX and the flags; a
-                    // destination in RAX shares the accumulator's output.
-                    let outputs = if matches!(destination, Location::Register { slice } if slice.root == "rax")
-                    {
+                    // Outputs are the destination, the accumulator and
+                    // the flags; a destination in the accumulator shares
+                    // its output.
+                    let accumulator =
+                        crate::ir::x86_implicit_root(*address_bits, "rax").unwrap_or("rax");
+                    let outputs = if matches!(
+                        destination,
+                        Location::Register { slice } if slice.root == accumulator
+                    ) {
                         2
                     } else {
                         3
                     };
                     let source = expression.value(source);
-                    let rax = expression.read(&Variable::Register { root: "rax".into() });
+                    let rax = expression.read(&Variable::Register {
+                        root: accumulator.into(),
+                    });
                     let (kind, target) = expression.x86_target(destination);
                     expression.x86_outputs(
                         outputs,
@@ -1433,8 +1447,45 @@ fn render_instructions(
                     op,
                     element_bits,
                     repeat,
-                } => expression.x86_string(*op, *element_bits, *repeat),
-                Effect::X86System { op } => match op {
+                    address_bits,
+                } => expression.x86_string(*op, *element_bits, *repeat, *address_bits),
+                Effect::X86FlagsTransfer { push, bits } => {
+                    let esp = expression.read(&Variable::Register { root: "esp".into() });
+                    let flags = expression.read(&Variable::Flags);
+                    if *push {
+                        expression.x86_outputs(2, format!("x86_pushf{bits}({esp}, {flags})"))
+                    } else {
+                        expression.x86_outputs(3, format!("x86_popf{bits}({esp})"))
+                    }
+                }
+                Effect::X86PackedStringCompare {
+                    explicit,
+                    mask,
+                    imm8,
+                    left,
+                    right,
+                } => {
+                    let name = match (*explicit, *mask) {
+                        (false, false) => "pcmpistri",
+                        (false, true) => "pcmpistrm",
+                        (true, false) => "pcmpestri",
+                        (true, true) => "pcmpestrm",
+                    };
+                    let left = expression.value(left);
+                    let right = expression.value(right);
+                    let lengths = if *explicit {
+                        let eax = expression.read(&Variable::Register { root: "eax".into() });
+                        let edx = expression.read(&Variable::Register { root: "edx".into() });
+                        format!(", {eax}, {edx}")
+                    } else {
+                        String::new()
+                    };
+                    expression.x86_outputs(
+                        2,
+                        format!("x86_{name}({left}, {right}, {imm8:#x}{lengths})"),
+                    )
+                }
+                Effect::X86System { op, address_bits } => match op {
                     X86SystemOp::Syscall => {
                         output.result.unknown(
                             Some(instruction.address),
@@ -1444,11 +1495,22 @@ fn render_instructions(
                         format!("x86_syscall({number});")
                     }
                     X86SystemOp::Breakpoint => "x86_breakpoint_trap();".to_owned(),
+                    X86SystemOp::Interrupt { vector } => {
+                        format!("x86_interrupt({vector:#x});")
+                    }
                     X86SystemOp::UndefinedOpcode => "x86_undefined_opcode_trap();".to_owned(),
                     X86SystemOp::Halt => "x86_halt();".to_owned(),
                     X86SystemOp::Cpuid => {
-                        let leaf = expression.read(&Variable::Register { root: "rax".into() });
-                        let subleaf = expression.read(&Variable::Register { root: "rcx".into() });
+                        let accumulator =
+                            crate::ir::x86_implicit_root(*address_bits, "rax").unwrap_or("rax");
+                        let counter =
+                            crate::ir::x86_implicit_root(*address_bits, "rcx").unwrap_or("rcx");
+                        let leaf = expression.read(&Variable::Register {
+                            root: accumulator.into(),
+                        });
+                        let subleaf = expression.read(&Variable::Register {
+                            root: counter.into(),
+                        });
                         expression.x86_outputs(
                             4,
                             format!(
@@ -1457,6 +1519,15 @@ fn render_instructions(
                         )
                     }
                     X86SystemOp::Rdtsc => expression.x86_outputs(2, "x86_rdtsc()".to_owned()),
+                    X86SystemOp::Xgetbv => {
+                        let counter =
+                            crate::ir::x86_implicit_root(*address_bits, "rcx").unwrap_or("rcx");
+                        let index = expression.read(&Variable::Register {
+                            root: counter.into(),
+                        });
+                        expression
+                            .x86_outputs(2, format!("x86_xgetbv(extract_bits({index}, 0, 32))"))
+                    }
                     // IR schema 33 only, which the legacy renderer never reads.
                     X86SystemOp::FastFail
                     | X86SystemOp::WindowsSystemCall
@@ -1750,13 +1821,15 @@ fn continuation(
                 | Effect::Arm32Return { .. }
                 | Effect::MipsReturn { .. }
                 | Effect::X86System {
-                    op: X86SystemOp::UndefinedOpcode
+                    op: X86SystemOp::UndefinedOpcode,
+                    ..
                 }
         ) || (successors.is_empty()
             && matches!(
                 effect,
                 Effect::X86System {
-                    op: X86SystemOp::Breakpoint | X86SystemOp::Halt
+                    op: X86SystemOp::Breakpoint | X86SystemOp::Halt | X86SystemOp::Interrupt { .. },
+                    ..
                 }
             ))
     }) {
@@ -1872,16 +1945,28 @@ impl Expression<'_> {
         }
     }
 
-    fn x86_multiply(&mut self, multiplier: &Value, bits: u16, signed: bool) -> String {
+    fn x86_multiply(
+        &mut self,
+        multiplier: &Value,
+        bits: u16,
+        signed: bool,
+        address_bits: u8,
+    ) -> String {
+        let root =
+            |name: &'static str| crate::ir::x86_implicit_root(address_bits, name).unwrap_or(name);
         let results = match (bits, self.binding.writes.as_slice()) {
             (8, [rax, flags]) => format!("d{rax}, d{flags}"),
             (16 | 32 | 64, [rax, rdx, flags]) => format!("d{rax}, d{rdx}, d{flags}"),
             _ => return self.unknown_outputs(),
         };
-        let rax = self.read(&Variable::Register { root: "rax".into() });
+        let rax = self.read(&Variable::Register {
+            root: root("rax").into(),
+        });
         let multiplier = self.value(multiplier);
         let args = if bits == 16 {
-            let rdx = self.read(&Variable::Register { root: "rdx".into() });
+            let rdx = self.read(&Variable::Register {
+                root: root("rdx").into(),
+            });
             format!("{rax}, {rdx}, {multiplier}")
         } else {
             format!("{rax}, {multiplier}")
@@ -1924,8 +2009,18 @@ impl Expression<'_> {
     /// Arguments are memory, then RSI, RDI, RCX and RAX when used, then the
     /// direction flag and, for a compare, the incoming arithmetic flags.
     /// Outputs follow the same register order, then memory and flags.
-    fn x86_string(&mut self, op: X86StringOp, bits: u16, repeat: X86Repeat) -> String {
-        let register = |root: &str| Variable::Register { root: root.into() };
+    fn x86_string(
+        &mut self,
+        op: X86StringOp,
+        bits: u16,
+        repeat: X86Repeat,
+        address_bits: u8,
+    ) -> String {
+        let register = |name: &str| Variable::Register {
+            root: crate::ir::x86_implicit_root(address_bits, name)
+                .unwrap_or(name)
+                .into(),
+        };
         let mut arguments = vec![self.read(&Variable::Memory)];
         let mut outputs = 0;
         if op.reads_source_index() {
@@ -1967,19 +2062,39 @@ impl Expression<'_> {
         "unknown_effects();".to_owned()
     }
 
-    fn x86_divide(&mut self, divisor: &Value, bits: u16, signed: bool) -> Option<String> {
+    fn x86_divide(
+        &mut self,
+        divisor: &Value,
+        bits: u16,
+        signed: bool,
+        address_bits: u8,
+    ) -> Option<String> {
+        let root =
+            |name: &'static str| crate::ir::x86_implicit_root(address_bits, name).unwrap_or(name);
         let (results, register_semantics) = match (bits, self.binding.writes.as_slice()) {
             (8, [rax, flags]) => (
                 format!("d{rax}, d{flags}"),
-                "AX dividend. Quotient in AL and remainder in AH, preserving upper RAX",
+                if address_bits == 32 {
+                    "AX dividend. Quotient in AL and remainder in AH, preserving upper EAX"
+                } else {
+                    "AX dividend. Quotient in AL and remainder in AH, preserving upper RAX"
+                },
             ),
             (16 | 32 | 64, [rax, rdx, flags]) => {
                 let semantics = match bits {
                     16 => {
-                        "DX:AX dividend. Quotient in AX and remainder in DX, preserving upper RAX/RDX"
+                        if address_bits == 32 {
+                            "DX:AX dividend. Quotient in AX and remainder in DX, preserving upper EAX/EDX"
+                        } else {
+                            "DX:AX dividend. Quotient in AX and remainder in DX, preserving upper RAX/RDX"
+                        }
                     }
                     32 => {
-                        "EDX:EAX dividend. Quotient and remainder zero-extend into RAX and RDX respectively"
+                        if address_bits == 32 {
+                            "EDX:EAX dividend. Quotient in EAX and remainder in EDX"
+                        } else {
+                            "EDX:EAX dividend. Quotient and remainder zero-extend into RAX and RDX respectively"
+                        }
                     }
                     _ => "RDX:RAX dividend. Quotient in RAX and remainder in RDX",
                 };
@@ -1987,10 +2102,14 @@ impl Expression<'_> {
             }
             _ => return None,
         };
-        let rax = self.read(&Variable::Register { root: "rax".into() });
+        let rax = self.read(&Variable::Register {
+            root: root("rax").into(),
+        });
         let mut arguments = vec![rax];
         if bits != 8 {
-            arguments.push(self.read(&Variable::Register { root: "rdx".into() }));
+            arguments.push(self.read(&Variable::Register {
+                root: root("rdx").into(),
+            }));
         }
         arguments.push(self.value(divisor));
         let (sign, rounding) = if signed {
@@ -2195,6 +2314,24 @@ impl Expression<'_> {
                     PackedBinaryOp::UnsignedSaturatingSubtract => "packed_usat_sub",
                     PackedBinaryOp::CompareEqual => "packed_cmp_eq",
                     PackedBinaryOp::AddPairs => "packed_add_pairs",
+                    PackedBinaryOp::CompareGreaterSigned => "packed_cmp_gt_signed",
+                    PackedBinaryOp::MaximumSigned => "packed_max_signed",
+                    PackedBinaryOp::MinimumSigned => "packed_min_signed",
+                    PackedBinaryOp::MaximumUnsigned => "packed_max_unsigned",
+                    PackedBinaryOp::MinimumUnsigned => "packed_min_unsigned",
+                    PackedBinaryOp::SignedSaturatingAdd => "packed_ssat_add",
+                    PackedBinaryOp::SignedSaturatingSubtract => "packed_ssat_sub",
+                    PackedBinaryOp::MultiplyHighSigned => "packed_mul_high_signed",
+                    PackedBinaryOp::MultiplyHighUnsigned => "packed_mul_high_unsigned",
+                    PackedBinaryOp::AverageUnsigned => "packed_avg_unsigned",
+                    PackedBinaryOp::PackSignedSaturate => "packed_pack_signed_sat",
+                    PackedBinaryOp::PackUnsignedSaturate => "packed_pack_unsigned_sat",
+                    PackedBinaryOp::MultiplyAddWords => "packed_mul_add_words",
+                    PackedBinaryOp::SumAbsoluteDifferences => "packed_sum_abs_diff",
+                    PackedBinaryOp::ShuffleBytes => "packed_shuffle_bytes",
+                    PackedBinaryOp::ShiftLeftByCount => "packed_shl_count",
+                    PackedBinaryOp::ShiftRightByCount => "packed_shr_count",
+                    PackedBinaryOp::ShiftArithmeticRightByCount => "packed_sar_count",
                 };
                 let left = self.value(left);
                 let right = self.value(right);
@@ -3670,7 +3807,7 @@ mod tests {
         assert_eq!(pipeline::Context::legacy_for_ir(32).profile.id, 35);
         assert_eq!(
             profile::base_profile_id(pipeline::Context::current().profile.id),
-            profile::I386_X87_PROFILE
+            profile::I386_EXTENSION_REMAINDER_PROFILE
         );
         let previous = profile::profile(profile::MACHO_VECTOR_COMPARE_ADD_PROFILE).unwrap();
         assert_eq!(previous.id, 59);

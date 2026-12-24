@@ -944,16 +944,30 @@ fn effect_access(
             }
             access.writes = Writes::One(flags);
         }
-        Effect::X86Divide { divisor, bits, .. } => {
+        Effect::X86Divide {
+            divisor,
+            bits,
+            address_bits,
+            ..
+        } => {
+            let (Some(accumulator), Some(high)) = (
+                crate::ir::x86_implicit_root(*address_bits, "rax"),
+                crate::ir::x86_implicit_root(*address_bits, "rdx"),
+            ) else {
+                return Err(SsaIssue::SourceSchema);
+            };
+            if *address_bits == 32 && *bits == 64 {
+                return Err(SsaIssue::SourceSchema);
+            }
             value_reads([divisor], &mut access.reads, remaining_nodes)?;
             // Both outputs and the flags belong to one instruction. The old
             // accumulator pair also supplies a divisor that aliases either root.
-            let rax = register("rax");
+            let rax = register(accumulator);
             access.reads.insert(rax.clone());
             let mut outputs = Vec::with_capacity(if *bits == 8 { 2 } else { 3 });
             outputs.push(rax);
             if *bits != 8 {
-                let rdx = register("rdx");
+                let rdx = register(high);
                 access.reads.insert(rdx.clone());
                 outputs.push(rdx);
             }
@@ -1003,7 +1017,7 @@ fn effect_access(
             }
             value_reads([source], &mut access.reads, remaining_nodes)?;
             let root = register(&slice.root);
-            if !op.to_integer() && !op.is_packed() {
+            if op.reads_destination() {
                 access.reads.insert(root.clone());
             }
             access.reads.insert(register("mxcsr"));
@@ -1016,15 +1030,27 @@ fn effect_access(
             };
         }
         Effect::X86WideMultiply {
-            multiplier, bits, ..
+            multiplier,
+            bits,
+            address_bits,
+            ..
         } => {
+            let (Some(accumulator), Some(high)) = (
+                crate::ir::x86_implicit_root(*address_bits, "rax"),
+                crate::ir::x86_implicit_root(*address_bits, "rdx"),
+            ) else {
+                return Err(SsaIssue::SourceSchema);
+            };
+            if *address_bits == 32 && *bits == 64 {
+                return Err(SsaIssue::SourceSchema);
+            }
             value_reads([multiplier], &mut access.reads, remaining_nodes)?;
-            let rax = register("rax");
+            let rax = register(accumulator);
             access.reads.insert(rax.clone());
             access.writes = if *bits == 8 {
                 Writes::Many(Box::new([rax, Variable::Flags]))
             } else {
-                let rdx = register("rdx");
+                let rdx = register(high);
                 if *bits == 16 {
                     access.reads.insert(rdx.clone());
                 }
@@ -1312,13 +1338,15 @@ fn effect_access(
         Effect::Return { .. } | Effect::Nop | Effect::X86Endbranch | Effect::Opaque { .. } => {}
         Effect::X86Lock
         | Effect::X86FlagUpdate { .. }
-        | Effect::X86LoadAh
+        | Effect::X86LoadAh { .. }
         | Effect::X86RotateCarry { .. }
         | Effect::X86DoubleShift { .. }
         | Effect::X86CompareExchange { .. }
         | Effect::X86CountBranch { .. }
         | Effect::X86String { .. }
         | Effect::X86System { .. }
+        | Effect::X86FlagsTransfer { .. }
+        | Effect::X86PackedStringCompare { .. }
         | Effect::BoundedOpaque { .. } => {
             if schema_version < X86_CORE_IR_SCHEMA_VERSION {
                 return Err(SsaIssue::SourceSchema);
@@ -1370,8 +1398,11 @@ fn x86_core_access(
             access.reads.insert(variable.clone());
             access.writes = Writes::One(variable);
         }
-        Effect::X86LoadAh => {
-            let rax = register("rax");
+        Effect::X86LoadAh { address_bits } => {
+            let Some(accumulator) = crate::ir::x86_implicit_root(*address_bits, "rax") else {
+                return Err(SsaIssue::SourceSchema);
+            };
+            let rax = register(accumulator);
             access.reads.insert(Variable::Flags);
             access.reads.insert(rax.clone());
             access.writes = Writes::One(rax);
@@ -1411,13 +1442,18 @@ fn x86_core_access(
             destination,
             source,
             bits,
+            address_bits,
         } => {
-            if !matches!(bits, 8 | 16 | 32 | 64) || !width_matches(destination, *bits) {
+            if !matches!(bits, 8 | 16 | 32 | 64)
+                || !width_matches(destination, *bits)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *bits == 64)
+            {
                 return Err(SsaIssue::SourceSchema);
             }
             value_reads([source], &mut access.reads, remaining_nodes)?;
             let target = location_variable(destination, &mut access.reads);
-            let rax = register("rax");
+            let rax = register(crate::ir::x86_implicit_root(*address_bits, "rax").unwrap());
             access.reads.insert(target.clone());
             access.reads.insert(rax.clone());
             access.writes = if target == rax {
@@ -1441,10 +1477,16 @@ fn x86_core_access(
             op,
             element_bits,
             repeat,
+            address_bits,
         } => {
-            if !matches!(element_bits, 8 | 16 | 32 | 64) || !repeat.valid_for(*op) {
+            if !matches!(element_bits, 8 | 16 | 32 | 64)
+                || !repeat.valid_for(*op)
+                || !matches!(address_bits, 32 | 64)
+                || (*address_bits == 32 && *element_bits == 64)
+            {
                 return Err(SsaIssue::SourceSchema);
             }
+            let root = |name: &str| crate::ir::x86_implicit_root(*address_bits, name).unwrap();
             let mut writes = Vec::with_capacity(5);
             let mut update = |root: &str, access: &mut Access| {
                 access.reads.insert(register(root));
@@ -1458,18 +1500,18 @@ fn x86_core_access(
             }
             access.reads.insert(Variable::Memory);
             if op.reads_source_index() {
-                update("rsi", access);
+                update(root("rsi"), access);
             }
             if op.reads_destination_index() {
-                update("rdi", access);
+                update(root("rdi"), access);
             }
             if *repeat != X86Repeat::None {
-                update("rcx", access);
+                update(root("rcx"), access);
             }
             if *op == X86StringOp::Load {
-                update("rax", access);
+                update(root("rax"), access);
             } else if op.reads_accumulator() {
-                access.reads.insert(register("rax"));
+                access.reads.insert(register(root("rax")));
             }
             if op.writes_memory() {
                 writes.push(Variable::Memory);
@@ -1479,14 +1521,36 @@ fn x86_core_access(
             }
             access.writes = writes_from(writes);
         }
-        Effect::X86System { op } => match op {
+        Effect::X86System { op, address_bits } => match op {
             X86SystemOp::Cpuid => {
-                access.reads.insert(register("rax"));
-                access.reads.insert(register("rcx"));
-                access.writes = writes_from(["rax", "rbx", "rcx", "rdx"].map(register).to_vec());
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(SsaIssue::SourceSchema);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                access.reads.insert(root("rax"));
+                access.reads.insert(root("rcx"));
+                access.writes = writes_from(["rax", "rbx", "rcx", "rdx"].map(root).to_vec());
             }
             X86SystemOp::Rdtsc => {
-                access.writes = writes_from(["rax", "rdx"].map(register).to_vec());
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(SsaIssue::SourceSchema);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                access.writes = writes_from(["rax", "rdx"].map(root).to_vec());
+            }
+            X86SystemOp::Xgetbv => {
+                if !matches!(address_bits, 32 | 64) {
+                    return Err(SsaIssue::SourceSchema);
+                }
+                let root = |name: &str| {
+                    register(crate::ir::x86_implicit_root(*address_bits, name).unwrap())
+                };
+                access.reads.insert(root("rcx"));
+                access.writes = writes_from(["rax", "rdx"].map(root).to_vec());
             }
             X86SystemOp::Syscall => {
                 // The system call number and every register or stack slot
@@ -1527,8 +1591,44 @@ fn x86_core_access(
             X86SystemOp::Breakpoint
             | X86SystemOp::UndefinedOpcode
             | X86SystemOp::Halt
-            | X86SystemOp::FastFail => {}
+            | X86SystemOp::FastFail
+            | X86SystemOp::Interrupt { .. } => {}
         },
+        Effect::X86FlagsTransfer { push, bits } => {
+            if !matches!(bits, 16 | 32) {
+                return Err(SsaIssue::SourceSchema);
+            }
+            access.reads.insert(register("esp"));
+            let mut writes = vec![register("esp")];
+            if *push {
+                access.reads.insert(Variable::Flags);
+                access.reads.insert(Variable::DirectionFlag);
+                writes.push(Variable::Memory);
+            } else {
+                access.reads.insert(Variable::Memory);
+                writes.push(Variable::Flags);
+                writes.push(Variable::DirectionFlag);
+            }
+            access.writes = writes_from(writes);
+        }
+        // PCMPISTRI and kin (IR schema 68), as in the native builder.
+        Effect::X86PackedStringCompare {
+            explicit,
+            mask,
+            left,
+            right,
+            ..
+        } => {
+            value_reads([left, right], &mut access.reads, remaining_nodes)?;
+            if *explicit {
+                access.reads.insert(register("eax"));
+                access.reads.insert(register("edx"));
+            }
+            access.writes = writes_from(vec![
+                register(if *mask { "xmm0" } else { "ecx" }),
+                Variable::Flags,
+            ]);
+        }
         _ => {}
     }
     Ok(())
@@ -2026,6 +2126,7 @@ mod tests {
                 Effect::X86WideMultiply {
                     multiplier: Value::Read {
                         location: Box::new(location("rax", 0, 8)),
+                        address_bits: 64,
                     },
                     bits: 8,
                     signed: false,
@@ -2034,11 +2135,13 @@ mod tests {
                     multiplier: constant(9),
                     bits: 16,
                     signed: true,
+                    address_bits: 64,
                 },
                 Effect::X86WideMultiply {
                     multiplier: constant(9),
                     bits: 32,
                     signed: false,
+                    address_bits: 64,
                 },
             ],
         )]));
@@ -2605,6 +2708,7 @@ mod tests {
                 vec![
                     Effect::X86System {
                         op: X86SystemOp::Syscall,
+                        address_bits: 64,
                     },
                     bounded_opaque(&["rax", "rcx", "r11"], true, true),
                 ],
@@ -2671,32 +2775,39 @@ mod tests {
                 destination: memory.clone(),
                 source: read("rcx"),
                 bits: 64,
+                address_bits: 64,
             },
             Effect::X86CompareExchange {
                 destination: location("rax", 0, 64),
                 source: read("rcx"),
                 bits: 64,
+                address_bits: 64,
             },
             Effect::X86String {
                 op: X86StringOp::Move,
                 element_bits: 8,
                 repeat: X86Repeat::Count,
+                address_bits: 64,
             },
             Effect::X86String {
                 op: X86StringOp::Scan,
                 element_bits: 8,
                 repeat: X86Repeat::WhileNotEqual,
+                address_bits: 64,
             },
             Effect::X86String {
                 op: X86StringOp::Load,
                 element_bits: 32,
                 repeat: X86Repeat::None,
+                address_bits: 64,
             },
             Effect::X86System {
                 op: X86SystemOp::Cpuid,
+                address_bits: 64,
             },
             Effect::X86System {
                 op: X86SystemOp::Rdtsc,
+                address_bits: 64,
             },
             Effect::X86RotateCarry {
                 destination: location("rbx", 0, 32),
@@ -2711,7 +2822,7 @@ mod tests {
                 left: false,
                 bits: 64,
             },
-            Effect::X86LoadAh,
+            Effect::X86LoadAh { address_bits: 64 },
             Effect::X86CountBranch {
                 target: 0,
                 counter: slice("rcx", 64),
@@ -2733,6 +2844,7 @@ mod tests {
                 op: X86StringOp::Store,
                 element_bits: 8,
                 repeat: X86Repeat::None,
+                address_bits: 64,
             },
         ];
         let result = build_ssa(&function(vec![block(0, &[], effects)]));
@@ -2795,6 +2907,7 @@ mod tests {
                 op: X86StringOp::Move,
                 element_bits: 8,
                 repeat: X86Repeat::WhileEqual,
+                address_bits: 64,
             }],
         )]));
         assert!(invalid.issues.contains(&SsaIssue::SourceSchema));

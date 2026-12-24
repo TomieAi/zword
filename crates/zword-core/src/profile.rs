@@ -746,12 +746,20 @@ impl SemanticProfile {
     }
 
     /// Whether this profile shows a direct call of a PE32 i386 import thunk
-    /// under the import's name and prototype (`pe32_thunks`): rows 84, 86
-    /// and 87 and their twins, which only PE32 i386 graphs select.
+    /// under the import's name and prototype (`pe32_thunks`): rows 84, 86,
+    /// 87, 88, 89, 90, 91 and 92 and their twins, which only PE32 i386
+    /// graphs select.
     pub const fn names_pe32_import_thunks(&self) -> bool {
         matches!(
             base_profile_id(self.id),
-            PE_I386_IMPORT_THUNKS_PROFILE | I386_SSE_SCALAR_PROFILE | I386_X87_PROFILE
+            PE_I386_IMPORT_THUNKS_PROFILE
+                | I386_SSE_SCALAR_PROFILE
+                | I386_X87_PROFILE
+                | I386_SSE_PACKED_PROFILE
+                | I386_WIDE_STRING_PROFILE
+                | I386_PACKED_REMAINDER_PROFILE
+                | I386_INTEGER_REMAINDER_PROFILE
+                | I386_EXTENSION_REMAINDER_PROFILE
         )
     }
 
@@ -1495,6 +1503,50 @@ pub const I386_SSE_SCALAR_PROFILE: ProfileId = 86;
 /// apart from the x87 forms and SAHF) and lifts the x87 stack. A PE32
 /// i386 graph without one keeps its earlier selection and its bytes.
 pub const I386_X87_PROFILE: ProfileId = 87;
+/// The dispatcher of `current()` after row 87, and the profile it selects
+/// for a PE32 i386 graph with a packed SSE instruction IR schema 64 lifts
+/// (`crate::ir::graph_has_i386_sse_packed`) whose selection is row 79, row
+/// 84, row 86 or row 87: the selection of row 87 otherwise. It does
+/// everything those rows do (IR schema 64 lifts a 32-bit x86 graph as
+/// schema 63 does, apart from the packed SSE forms) and lifts packed SSE.
+/// A PE32 i386 graph without one keeps its earlier selection and its bytes.
+pub const I386_SSE_PACKED_PROFILE: ProfileId = 88;
+/// The dispatcher of `current()` after row 88, and the profile it selects
+/// for a PE32 i386 graph with a one-operand multiply or divide, a string
+/// instruction, a LOCK form, CLD/STD or LAHF IR schema 65 lifts
+/// (`crate::ir::graph_has_i386_wide_string`) whose selection is row 79,
+/// row 84, row 86, row 87 or row 88: the selection of row 88 otherwise.
+/// It does everything those rows do (IR schema 65 lifts a 32-bit x86
+/// graph as schema 64 does, apart from these forms) and lifts them. A
+/// PE32 i386 graph without one keeps its earlier selection and its bytes.
+pub const I386_WIDE_STRING_PROFILE: ProfileId = 89;
+/// The dispatcher of `current()` after row 89, and the profile it selects
+/// for a PE32 i386 graph with a remaining packed SSE instruction IR
+/// schema 66 lifts (`crate::ir::graph_has_i386_packed_remainder`) whose
+/// selection is row 79, row 84, row 86, row 87, row 88 or row 89: the
+/// selection of row 89 otherwise. It does everything those rows do (IR
+/// schema 66 lifts a 32-bit x86 graph as schema 65 does, apart from these
+/// forms) and lifts them. A PE32 i386 graph without one keeps its earlier
+/// selection and its bytes.
+pub const I386_PACKED_REMAINDER_PROFILE: ProfileId = 90;
+/// The dispatcher of `current()` after row 90, and the profile it selects
+/// for a PE32 i386 graph with an integer or legacy instruction IR
+/// schema 67 lifts (`crate::ir::graph_has_i386_integer_remainder`) whose
+/// selection is row 79, row 84, row 86, row 87, row 88, row 89 or row
+/// 90: the selection of row 90 otherwise. It does everything those rows
+/// do (IR schema 67 lifts a 32-bit x86 graph as schema 66 does, apart
+/// from these forms) and lifts them. A PE32 i386 graph without one keeps
+/// its earlier selection and its bytes.
+pub const I386_INTEGER_REMAINDER_PROFILE: ProfileId = 91;
+/// The dispatcher of `current()` after row 91, and the profile it selects
+/// for a PE32 i386 graph with an extension instruction IR schema 68
+/// lifts (`crate::ir::graph_has_i386_extension_remainder`) whose
+/// selection is row 79, row 84, row 86, row 87, row 88, row 89, row 90
+/// or row 91: the selection of row 91 otherwise. It does everything
+/// those rows do (IR schema 68 lifts a 32-bit x86 graph as schema 67
+/// does, apart from these forms) and lifts them. A PE32 i386 graph
+/// without one keeps its earlier selection and its bytes.
+pub const I386_EXTENSION_REMAINDER_PROFILE: ProfileId = 92;
 /// Native ids are below 0x1000; a twin's id is its native row's id plus the
 /// offsets of what it adds. Call-site evidence (0x1000), readability
 /// (0x2000), and explicit call arguments (0x8000) apply to all native rows.
@@ -1947,7 +1999,7 @@ pub const TABLE_OFFSETS: ProfileId = CALL_SITE_PROFILE_OFFSET
     | QUALIFIED_ABI_HEADER_PROFILE_OFFSET;
 pub const TWIN_COMBINATIONS: usize = (TABLE_OFFSETS >> 12) as usize + 1;
 /// The highest native row with twins.
-pub const LAST_TWIN_ROW: ProfileId = I386_X87_PROFILE;
+pub const LAST_TWIN_ROW: ProfileId = I386_EXTENSION_REMAINDER_PROFILE;
 /// Native rows with twins: 36 to `LAST_TWIN_ROW`, without the unassigned
 /// ids.
 pub const TWIN_ROWS: usize = (LAST_TWIN_ROW - NATIVE_HIR_PROFILE + 1) as usize;

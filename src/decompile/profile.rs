@@ -13,17 +13,21 @@ use crate::ir::{
     AARCH64_AES_IR_SCHEMA_VERSION, AARCH64_DIT_IR_SCHEMA_VERSION, AARCH64_PAC_LR_IR_SCHEMA_VERSION,
     AARCH64_PE_GAPS_IR_SCHEMA_VERSION, AARCH64_SYSTEM_IR_SCHEMA_VERSION,
     AARCH64_VECTOR_COMPARE_ADD_IR_SCHEMA_VERSION, ARM32_INDIRECT_IR_SCHEMA_VERSION,
-    I386_ABI_IR_SCHEMA_VERSION, I386_SSE_SCALAR_IR_SCHEMA_VERSION, I386_X87_IR_SCHEMA_VERSION,
-    IR_SCHEMA_VERSION, LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION,
-    MIPS_I_IR_SCHEMA_VERSION, MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION,
-    PPU_CONDITION_IR_SCHEMA_VERSION, R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION,
-    R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION, R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION,
-    SPU_LOCAL_STORE_IR_SCHEMA_VERSION, X86_PACKED_CONVERT_IR_SCHEMA_VERSION,
-    X86_VEX_EXTRACT_IR_SCHEMA_VERSION, decode_hex_into, graph_has_aarch64_aes,
-    graph_has_aarch64_pe_gaps, graph_has_aarch64_system, graph_has_aarch64_vector_compare_add,
-    graph_has_i386_sse_scalar, graph_has_i386_x87, graph_has_mips_hi_lo, graph_has_modeled_dit,
-    graph_has_x86_packed_convert, graph_has_x86_vex_extract, graph_has_x86_xmm_argument_write,
-    supports_schema,
+    I386_ABI_IR_SCHEMA_VERSION, I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION,
+    I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION, I386_PACKED_REMAINDER_IR_SCHEMA_VERSION,
+    I386_SSE_PACKED_IR_SCHEMA_VERSION, I386_SSE_SCALAR_IR_SCHEMA_VERSION,
+    I386_WIDE_STRING_IR_SCHEMA_VERSION, I386_X87_IR_SCHEMA_VERSION, IR_SCHEMA_VERSION,
+    LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION, MIPS_I_IR_SCHEMA_VERSION,
+    MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION,
+    R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION, R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION,
+    R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION, SPU_LOCAL_STORE_IR_SCHEMA_VERSION,
+    X86_PACKED_CONVERT_IR_SCHEMA_VERSION, X86_VEX_EXTRACT_IR_SCHEMA_VERSION, decode_hex_into,
+    graph_has_aarch64_aes, graph_has_aarch64_pe_gaps, graph_has_aarch64_system,
+    graph_has_aarch64_vector_compare_add, graph_has_i386_extension_remainder,
+    graph_has_i386_integer_remainder, graph_has_i386_packed_remainder, graph_has_i386_sse_packed,
+    graph_has_i386_sse_scalar, graph_has_i386_wide_string, graph_has_i386_x87,
+    graph_has_mips_hi_lo, graph_has_modeled_dit, graph_has_x86_packed_convert,
+    graph_has_x86_vex_extract, graph_has_x86_xmm_argument_write, supports_schema,
 };
 use crate::ssa::SSA_SCHEMA_VERSION;
 
@@ -90,7 +94,9 @@ pub use zword_core::profile::{
     AARCH64_AES_DISPATCH_PROFILE, AARCH64_AES_PROFILE, AARCH64_DIT_PROFILE, AARCH64_PAC_LR_PROFILE,
     AARCH64_PE_GAPS_PROFILE, AARCH64_SYSTEM_DISPATCH_PROFILE, AARCH64_VECTOR_COMPARE_ADD_PROFILE,
     ARM32_INDIRECT_PROFILE, CALL_SITE_DECOMPILATION_SCHEMA_VERSION, GO_PANIC_RECOVERY_PROFILE,
-    I386_ABI_PROFILE, I386_SSE_SCALAR_PROFILE, I386_X87_PROFILE, MACHO_AARCH64_AES_PROFILE,
+    I386_ABI_PROFILE, I386_EXTENSION_REMAINDER_PROFILE, I386_INTEGER_REMAINDER_PROFILE,
+    I386_PACKED_REMAINDER_PROFILE, I386_SSE_PACKED_PROFILE, I386_SSE_SCALAR_PROFILE,
+    I386_WIDE_STRING_PROFILE, I386_X87_PROFILE, MACHO_AARCH64_AES_PROFILE,
     MACHO_AARCH64_SYSTEM_DISPATCH_PROFILE, MACHO_CLEANUP_BRANCH_DIT_PROFILE,
     MACHO_CLEANUP_BRANCH_PROFILE, MACHO_CLEANUP_DIT_PROFILE, MACHO_CLEANUP_MEMORY_DIT_PROFILE,
     MACHO_CLEANUP_MEMORY_PROFILE, MACHO_CLEANUP_PROFILE, MACHO_DARWIN_STACK_CHECK_DISPATCH_PROFILE,
@@ -329,9 +335,45 @@ static I386_SSE_SCALAR: SemanticProfile =
 
 static I386_X87: SemanticProfile = native_row(I386_X87_PROFILE, I386_X87_IR_SCHEMA_VERSION);
 
+static I386_SSE_PACKED: SemanticProfile =
+    native_row(I386_SSE_PACKED_PROFILE, I386_SSE_PACKED_IR_SCHEMA_VERSION);
+
+static I386_WIDE_STRING: SemanticProfile =
+    native_row(I386_WIDE_STRING_PROFILE, I386_WIDE_STRING_IR_SCHEMA_VERSION);
+
+static I386_PACKED_REMAINDER: SemanticProfile = native_row(
+    I386_PACKED_REMAINDER_PROFILE,
+    I386_PACKED_REMAINDER_IR_SCHEMA_VERSION,
+);
+
+static I386_INTEGER_REMAINDER: SemanticProfile = native_row(
+    I386_INTEGER_REMAINDER_PROFILE,
+    I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION,
+);
+
+static I386_EXTENSION_REMAINDER: SemanticProfile = native_row(
+    I386_EXTENSION_REMAINDER_PROFILE,
+    I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION,
+);
+
 /// The native row of an id below 0x1000 with twins: 36 to `LAST_TWIN_ROW`.
 /// The slots of the unassigned ids hold row 75 and are never served.
 const fn twin_base(index: usize) -> SemanticProfile {
+    if index == (I386_EXTENSION_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return I386_EXTENSION_REMAINDER;
+    }
+    if index == (I386_INTEGER_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return I386_INTEGER_REMAINDER;
+    }
+    if index == (I386_PACKED_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return I386_PACKED_REMAINDER;
+    }
+    if index == (I386_WIDE_STRING_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return I386_WIDE_STRING;
+    }
+    if index == (I386_SSE_PACKED_PROFILE - NATIVE_HIR_PROFILE) as usize {
+        return I386_SSE_PACKED;
+    }
     if index == (I386_X87_PROFILE - NATIVE_HIR_PROFILE) as usize {
         return I386_X87;
     }
@@ -1538,6 +1580,11 @@ fn signed_add_dispatch_base(
             | ARM32_INDIRECT_PROFILE
             | I386_SSE_SCALAR_PROFILE
             | I386_X87_PROFILE
+            | I386_SSE_PACKED_PROFILE
+            | I386_WIDE_STRING_PROFILE
+            | I386_PACKED_REMAINDER_PROFILE
+            | I386_INTEGER_REMAINDER_PROFILE
+            | I386_EXTENSION_REMAINDER_PROFILE
     )
     .then(|| with_offsets(requested, 0, AARCH64_SIGNED_ADD_PROFILE_OFFSET))
 }
@@ -1714,6 +1761,150 @@ pub(crate) fn with_i386_x87(
         && graph_has_i386_x87(graph)
     {
         i386_x87()
+    } else {
+        base
+    }
+}
+
+/// `current()`'s dispatcher after row 87, without call-site evidence or
+/// readability (IR schema 64, packed SSE in PE32 i386 code).
+pub(crate) fn i386_sse_packed() -> &'static SemanticProfile {
+    &BASE_ROWS[(I386_SSE_PACKED_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 88 for a PE32 i386 graph with a packed SSE instruction whose
+/// earlier selection is row 79, row 84, row 86 or row 87; otherwise the
+/// profile itself, so any other function keeps the bytes of its earlier
+/// profile.
+pub(crate) fn with_i386_sse_packed(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if (base == i386_abi()
+        || base == pe_i386_import_thunks()
+        || base == i386_sse_scalar()
+        || base == i386_x87())
+        && graph_has_i386_sse_packed(graph)
+    {
+        i386_sse_packed()
+    } else {
+        base
+    }
+}
+
+/// `current()`'s dispatcher after row 88, without call-site evidence or
+/// readability (IR schema 65, one-operand multiply/divide, string
+/// instructions and LAHF in PE32 i386 code).
+pub(crate) fn i386_wide_string() -> &'static SemanticProfile {
+    &BASE_ROWS[(I386_WIDE_STRING_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 89 for a PE32 i386 graph with a schema 65 instruction whose
+/// earlier selection is row 79, row 84, row 86, row 87 or row 88;
+/// otherwise the profile itself, so any other function keeps the bytes
+/// of its earlier profile.
+pub(crate) fn with_i386_wide_string(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if (base == i386_abi()
+        || base == pe_i386_import_thunks()
+        || base == i386_sse_scalar()
+        || base == i386_x87()
+        || base == i386_sse_packed())
+        && graph_has_i386_wide_string(graph)
+    {
+        i386_wide_string()
+    } else {
+        base
+    }
+}
+
+/// `current()`'s dispatcher after row 89, without call-site evidence or
+/// readability (IR schema 66, the remaining packed SSE operations in
+/// PE32 i386 code).
+pub(crate) fn i386_packed_remainder() -> &'static SemanticProfile {
+    &BASE_ROWS[(I386_PACKED_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 90 for a PE32 i386 graph with a schema 66 instruction whose
+/// earlier selection is row 79, row 84, row 86, row 87, row 88 or row
+/// 89; otherwise the profile itself, so any other function keeps the
+/// bytes of its earlier profile.
+pub(crate) fn with_i386_packed_remainder(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if (base == i386_abi()
+        || base == pe_i386_import_thunks()
+        || base == i386_sse_scalar()
+        || base == i386_x87()
+        || base == i386_sse_packed()
+        || base == i386_wide_string())
+        && graph_has_i386_packed_remainder(graph)
+    {
+        i386_packed_remainder()
+    } else {
+        base
+    }
+}
+
+/// `current()`'s dispatcher after row 90, without call-site evidence or
+/// readability (IR schema 67, the integer and legacy remainder in PE32
+/// i386 code).
+pub(crate) fn i386_integer_remainder() -> &'static SemanticProfile {
+    &BASE_ROWS[(I386_INTEGER_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 91 for a PE32 i386 graph with a schema 67 instruction whose
+/// earlier selection is row 79, row 84, row 86, row 87, row 88, row 89
+/// or row 90; otherwise the profile itself, so any other function keeps
+/// the bytes of its earlier profile.
+pub(crate) fn with_i386_integer_remainder(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if (base == i386_abi()
+        || base == pe_i386_import_thunks()
+        || base == i386_sse_scalar()
+        || base == i386_x87()
+        || base == i386_sse_packed()
+        || base == i386_wide_string()
+        || base == i386_packed_remainder())
+        && graph_has_i386_integer_remainder(graph)
+    {
+        i386_integer_remainder()
+    } else {
+        base
+    }
+}
+
+/// `current()`'s dispatcher after row 91, without call-site evidence or
+/// readability (IR schema 68, the extension remainder in PE32 i386
+/// code).
+pub(crate) fn i386_extension_remainder() -> &'static SemanticProfile {
+    &BASE_ROWS[(I386_EXTENSION_REMAINDER_PROFILE - NATIVE_HIR_PROFILE) as usize]
+}
+
+/// Row 92 for a PE32 i386 graph with a schema 68 instruction whose
+/// earlier selection is row 79, row 84, row 86, row 87, row 88, row
+/// 89, row 90 or row 91; otherwise the profile itself, so any other
+/// function keeps the bytes of its earlier profile.
+pub(crate) fn with_i386_extension_remainder(
+    base: &'static SemanticProfile,
+    graph: &crate::analysis::FunctionGraph,
+) -> &'static SemanticProfile {
+    if (base == i386_abi()
+        || base == pe_i386_import_thunks()
+        || base == i386_sse_scalar()
+        || base == i386_x87()
+        || base == i386_sse_packed()
+        || base == i386_wide_string()
+        || base == i386_packed_remainder()
+        || base == i386_integer_remainder())
+        && graph_has_i386_extension_remainder(graph)
+    {
+        i386_extension_remainder()
     } else {
         base
     }
@@ -3554,7 +3745,7 @@ pub fn before_constant_literals() -> &'static SemanticProfile {
 pub(crate) fn before_objc_messages() -> &'static SemanticProfile {
     with_qualified_abi_header(with_terminal_noreturn_abi(with_objc_arc_contracts(
         with_precise_noreturn(with_aarch64_signed_add(with_explicit_call_arguments(
-            with_readable(with_call_site_evidence(i386_x87())),
+            with_readable(with_call_site_evidence(i386_extension_remainder())),
         ))),
     )))
 }
@@ -3734,6 +3925,11 @@ pub(crate) const fn uses_darwin_stack_check_sources(id: ProfileId) -> bool {
                 | ARM32_INDIRECT_PROFILE
                 | I386_SSE_SCALAR_PROFILE
                 | I386_X87_PROFILE
+                | I386_SSE_PACKED_PROFILE
+                | I386_WIDE_STRING_PROFILE
+                | I386_PACKED_REMAINDER_PROFILE
+                | I386_INTEGER_REMAINDER_PROFILE
+                | I386_EXTENSION_REMAINDER_PROFILE
         )
 }
 
@@ -4215,6 +4411,26 @@ fn select_with_callees(
             return with_call_site_evidence(for_graph_with_callees(base, graph, callees));
         }
         return requested;
+    }
+    if requested == i386_extension_remainder() {
+        let base = for_graph_with_callees(i386_integer_remainder(), graph, callees);
+        return with_i386_extension_remainder(base, graph);
+    }
+    if requested == i386_integer_remainder() {
+        let base = for_graph_with_callees(i386_packed_remainder(), graph, callees);
+        return with_i386_integer_remainder(base, graph);
+    }
+    if requested == i386_packed_remainder() {
+        let base = for_graph_with_callees(i386_wide_string(), graph, callees);
+        return with_i386_packed_remainder(base, graph);
+    }
+    if requested == i386_wide_string() {
+        let base = for_graph_with_callees(i386_sse_packed(), graph, callees);
+        return with_i386_wide_string(base, graph);
+    }
+    if requested == i386_sse_packed() {
+        let base = for_graph_with_callees(i386_x87(), graph, callees);
+        return with_i386_sse_packed(base, graph);
     }
     if requested == i386_x87() {
         let base = for_graph_with_callees(i386_sse_scalar(), graph, callees);
@@ -4710,6 +4926,26 @@ pub(crate) fn for_graph(
         return requested;
     }
     match requested.id {
+        I386_EXTENSION_REMAINDER_PROFILE => {
+            let base = for_graph(i386_integer_remainder(), graph);
+            with_i386_extension_remainder(base, graph)
+        }
+        I386_INTEGER_REMAINDER_PROFILE => {
+            let base = for_graph(i386_packed_remainder(), graph);
+            with_i386_integer_remainder(base, graph)
+        }
+        I386_PACKED_REMAINDER_PROFILE => {
+            let base = for_graph(i386_wide_string(), graph);
+            with_i386_packed_remainder(base, graph)
+        }
+        I386_WIDE_STRING_PROFILE => {
+            let base = for_graph(i386_sse_packed(), graph);
+            with_i386_wide_string(base, graph)
+        }
+        I386_SSE_PACKED_PROFILE => {
+            let base = for_graph(i386_x87(), graph);
+            with_i386_sse_packed(base, graph)
+        }
         I386_X87_PROFILE => {
             let base = for_graph(i386_sse_scalar(), graph);
             with_i386_x87(base, graph)
@@ -5417,7 +5653,7 @@ mod tests {
         assert_eq!(bit, 1 << 108);
         assert_eq!(PassSet::CALLER_STRUCTS, PassSet(1 << 100));
         let prior = before_caller_structs();
-        assert_eq!(prior.id, 0xffff_cff0_1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(prior.id, 0xffff_cff0_1cff_ffff_efff_ffff_ffff_b05c);
         assert_caller_struct_layer(prior, before_loop_counter_names());
         assert_eq!(before_wrapper_struct_pointers().id | 1 << 107, prior.id);
         let body = block(
@@ -5469,7 +5705,7 @@ mod tests {
         assert_eq!(bit, 1 << 106);
         assert_eq!(PassSet::INDIVIDUAL_FRAME_DECLARATIONS, PassSet(1 << 98));
         let prior = before_individual_frame_declarations();
-        assert_eq!(prior.id, 0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(prior.id, 0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b05c);
         assert_frame_declaration_layer(prior, before_wrapper_struct_pointers());
         let body = block(
             "elf",
@@ -5523,7 +5759,7 @@ mod tests {
         let prior = before_loop_counter_names();
         assert_eq!(
             prior.id,
-            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b057 | 1 << 106 | 1 << 107 | 1 << 108
+            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b05c | 1 << 106 | 1 << 107 | 1 << 108
         );
         assert_loop_counter_layer(prior, before_pointer_evidence());
         let body = block(
@@ -5583,7 +5819,7 @@ mod tests {
         let prior = before_pointer_evidence();
         assert_eq!(
             prior.id,
-            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b057 | 1 << 93 | 1 << 106 | 1 << 107 | 1 << 108
+            0xffff_c3f0_1cff_ffff_efff_ffff_ffff_b05c | 1 << 93 | 1 << 106 | 1 << 107 | 1 << 108
         );
         assert_pointer_evidence_layer(prior, before_arm32_caller_widths());
         let body = block(
@@ -5999,7 +6235,10 @@ mod tests {
             before_callee_types().id & LAZY_OFFSETS,
             CURRENT_U32_ID & LAZY_OFFSETS
         );
-        assert_eq!(base_profile_id(before_callee_types().id), I386_X87_PROFILE);
+        assert_eq!(
+            base_profile_id(before_callee_types().id),
+            I386_EXTENSION_REMAINDER_PROFILE
+        );
         let mut ids: Vec<ProfileId> = LEGACY.iter().map(|row| row.id).collect();
         let lazy_bits: Vec<ProfileId> = (21..32).map(|bit| 1 << bit).collect();
         let current_lazy = before_callee_types().id & LAZY_OFFSETS;
@@ -6625,8 +6864,8 @@ mod tests {
             ))))
         );
         assert_eq!(now.id, before.id | NAMES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0x7_ffff_b057);
-        assert_eq!(now.id, 0xf_ffff_b057);
+        assert_eq!(before.id, 0x7_ffff_b05c);
+        assert_eq!(now.id, 0xf_ffff_b05c);
         assert_eq!(now.passes, before.passes.union(PassSet::NAMES));
         assert!(now.has_names() && !before.has_names());
         assert!(now.has_cast_types() && now.has_array_types() && now.has_callee_types());
@@ -6645,14 +6884,14 @@ mod tests {
         );
         assert!(without_array_types(now).has_names());
         assert!(!without_array_types(now).has_array_types());
-        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b057);
+        assert_eq!(with_array_types(before_array_types()).id, 0x3_ffff_b05c);
         // The names twin over array types alone keeps its id.
         let names_over_arrays = with_names(before_cast_types());
-        assert_eq!(names_over_arrays.id, 0xb_ffff_b057);
-        assert_eq!(profile(0xb_ffff_b057), Some(names_over_arrays));
+        assert_eq!(names_over_arrays.id, 0xb_ffff_b05c);
+        assert_eq!(profile(0xb_ffff_b05c), Some(names_over_arrays));
         assert!(names_over_arrays.has_names() && !names_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "68719456343");
+        assert_eq!(text, "68719456347");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -6738,8 +6977,8 @@ mod tests {
             with_same_callee_answers(before_same_callee_answers())
         );
         assert_eq!(now.id, before.id | RETURN_TYPES_PROFILE_OFFSET);
-        assert_eq!(before.id, 0xf_ffff_b057);
-        assert_eq!(now.id, 0x1f_ffff_b057);
+        assert_eq!(before.id, 0xf_ffff_b05c);
+        assert_eq!(now.id, 0x1f_ffff_b05c);
         assert_eq!(now.passes, before.passes.union(PassSet::RETURN_TYPES));
         assert!(now.has_return_types() && !before.has_return_types());
         assert!(now.has_names() && now.has_cast_types() && now.has_array_types());
@@ -6754,11 +6993,11 @@ mod tests {
         assert!(!without_names(now).has_names());
         // The return-types twin over array types alone keeps its id.
         let returns_over_arrays = with_return_types(before_cast_types());
-        assert_eq!(returns_over_arrays.id, 0x13_ffff_b057);
-        assert_eq!(profile(0x13_ffff_b057), Some(returns_over_arrays));
+        assert_eq!(returns_over_arrays.id, 0x13_ffff_b05c);
+        assert_eq!(profile(0x13_ffff_b05c), Some(returns_over_arrays));
         assert!(!returns_over_arrays.has_names() && !returns_over_arrays.has_cast_types());
         let text = serde_json::to_string(&now.id).unwrap();
-        assert_eq!(text, "137438933079");
+        assert_eq!(text, "137438933083");
         assert_eq!(profile(serde_json::from_str(&text).unwrap()), Some(now));
     }
 
@@ -6768,7 +7007,7 @@ mod tests {
         let now = with_array_types(before);
         assert_eq!(now, before_cast_types());
         assert_eq!(now.id, before.id | ARRAY_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x3_ffff_b057);
+        assert_eq!(now.id, 0x3_ffff_b05c);
         assert_eq!(now.passes, before.passes.union(PassSet::ARRAY_TYPES));
         assert!(now.has_array_types() && !before.has_array_types());
         assert!(now.has_callee_types());
@@ -6799,14 +7038,14 @@ mod tests {
             ))))
         );
         assert_eq!(now.id, before.id | CAST_TYPES_PROFILE_OFFSET);
-        assert_eq!(now.id, 0x7_ffff_b057);
+        assert_eq!(now.id, 0x7_ffff_b05c);
         assert_eq!(now.passes, before.passes.union(PassSet::CAST_TYPES));
         assert!(now.has_cast_types() && !before.has_cast_types());
         assert!(now.has_array_types() && now.has_callee_types());
         assert_eq!(profile(now.id), Some(now));
         assert_eq!(without_cast_types(now), before);
         // The ids below it keep their numbers and their passes.
-        assert_eq!(before.id, 0x3_ffff_b057);
+        assert_eq!(before.id, 0x3_ffff_b05c);
         assert!(!before_array_types().has_cast_types());
         // It composes with the array-types layer below it.
         assert_eq!(
@@ -6878,7 +7117,10 @@ mod tests {
             base_profile_id(before_readable().id),
             X86_VEX_EXTRACT_PROFILE
         );
-        assert_eq!(base_profile_id(before_itanium_names().id), I386_X87_PROFILE);
+        assert_eq!(
+            base_profile_id(before_itanium_names().id),
+            I386_EXTENSION_REMAINDER_PROFILE
+        );
         assert!(
             before_itanium_names().is_readable() && before_itanium_names().has_call_site_evidence()
         );
@@ -6914,7 +7156,10 @@ mod tests {
         assert_eq!(macho_darwin_stack_check_x12_dispatch().ir_schema, 44);
         assert_eq!(aarch64_aes_dispatch().ir_schema, 45);
         assert_eq!(before_readable().ir_schema, 46);
-        assert_eq!(before_itanium_names().ir_schema, I386_X87_IR_SCHEMA_VERSION);
+        assert_eq!(
+            before_itanium_names().ir_schema,
+            I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION
+        );
         assert_eq!(go_recovery().ir_schema, native.ir_schema);
         assert_eq!(before_readable().ssa_schema, native.ssa_schema);
         assert_eq!(
@@ -6941,11 +7186,16 @@ mod tests {
             .chain(std::iter::once(arm32_indirect()))
             .chain(std::iter::once(i386_sse_scalar()))
             .chain(std::iter::once(i386_x87()))
+            .chain(std::iter::once(i386_sse_packed()))
+            .chain(std::iter::once(i386_wide_string()))
+            .chain(std::iter::once(i386_packed_remainder()))
+            .chain(std::iter::once(i386_integer_remainder()))
+            .chain(std::iter::once(i386_extension_remainder()))
             .map(|p| p.id)
             .collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), LEGACY_COUNT + NATIVE.len() + 16);
+        assert_eq!(ids.len(), LEGACY_COUNT + NATIVE.len() + 21);
     }
 
     #[test]
@@ -6966,9 +7216,9 @@ mod tests {
             without_terminal_noreturn_abi(without_qualified_abi_header(before_objc_messages())),
         ));
         let prior = signed_add_dispatch_base(previous).unwrap();
-        assert_eq!(without_explicit_call_arguments(prior).id, 0x3057);
-        assert_eq!(prior.id, 0xb057);
-        assert_eq!(previous.id, 0x1b057);
+        assert_eq!(without_explicit_call_arguments(prior).id, 0x305c);
+        assert_eq!(prior.id, 0xb05c);
+        assert_eq!(previous.id, 0x1b05c);
         // The twins of row 70, the dispatcher before IR schema 48, keep
         // their published ids, and so do those of row 72, the dispatcher
         // before sweep profile v114, and of row 73, the dispatcher of v114.
@@ -6999,7 +7249,7 @@ mod tests {
             assert!(!row.carries_registers_through_loads());
         }
         // The published dispatcher before the lazy twins keeps its id.
-        assert_eq!(before_objc_messages().id, 0x1f_b057);
+        assert_eq!(before_objc_messages().id, 0x1f_b05c);
         assert_eq!(
             before_ssa_provenance().id,
             ELF_I386_STACK_WORDS_PROFILE_OFFSET
@@ -8960,20 +9210,20 @@ mod tests {
             ))),
             before_arm32_tail_entries()
         );
-        assert_eq!(before_objc_messages().id, 0x1f_b057);
-        assert_eq!(before_readable_text().id, 0xff_b057);
-        assert_eq!(before_inferred_types().id, 0x1ff_b057);
-        assert_eq!(before_readable_structure().id, 0x3ff_b057);
-        assert_eq!(before_readable_declarations().id, 0x7ff_b057);
-        assert_eq!(before_named_types().id, 0xfff_b057);
-        assert_eq!(before_exact_casts().id, 0x1fff_b057);
-        assert_eq!(before_struct_types().id, 0x3fff_b057);
-        assert_eq!(before_propagated_types().id, 0x7fff_b057);
-        assert_eq!(before_callee_types().id, 0xffff_b057);
-        assert_eq!(before_array_types().id, 0x1_ffff_b057);
-        assert_eq!(before_cast_types().id, 0x3_ffff_b057);
-        assert_eq!(before_names().id, 0x7_ffff_b057);
-        assert_eq!(before_return_types().id, 0xf_ffff_b057);
+        assert_eq!(before_objc_messages().id, 0x1f_b05c);
+        assert_eq!(before_readable_text().id, 0xff_b05c);
+        assert_eq!(before_inferred_types().id, 0x1ff_b05c);
+        assert_eq!(before_readable_structure().id, 0x3ff_b05c);
+        assert_eq!(before_readable_declarations().id, 0x7ff_b05c);
+        assert_eq!(before_named_types().id, 0xfff_b05c);
+        assert_eq!(before_exact_casts().id, 0x1fff_b05c);
+        assert_eq!(before_struct_types().id, 0x3fff_b05c);
+        assert_eq!(before_propagated_types().id, 0x7fff_b05c);
+        assert_eq!(before_callee_types().id, 0xffff_b05c);
+        assert_eq!(before_array_types().id, 0x1_ffff_b05c);
+        assert_eq!(before_cast_types().id, 0x3_ffff_b05c);
+        assert_eq!(before_names().id, 0x7_ffff_b05c);
+        assert_eq!(before_return_types().id, 0xf_ffff_b05c);
         // The use-types layer (bit 37) over return types, derived so a new
         // dispatcher row below it changes no assertion here.
         assert_eq!(
@@ -8984,14 +9234,14 @@ mod tests {
             before_mba_add().id,
             before_use_types().id | USE_TYPES_PROFILE_OFFSET
         );
-        assert_eq!(before_use_types().id, 0x1f_ffff_b057);
-        assert_eq!(before_mba_add().id, 0x3f_ffff_b057);
+        assert_eq!(before_use_types().id, 0x1f_ffff_b05c);
+        assert_eq!(before_mba_add().id, 0x3f_ffff_b05c);
         // The mixed Boolean-arithmetic layer (bit 38) over use types.
         assert_eq!(
             before_pair_results().id,
             before_mba_add().id | MBA_ADD_PROFILE_OFFSET
         );
-        assert_eq!(before_pair_results().id, 0x7f_ffff_b057);
+        assert_eq!(before_pair_results().id, 0x7f_ffff_b05c);
         assert_eq!(
             profile(before_pair_results().id),
             Some(before_pair_results())
@@ -9006,7 +9256,7 @@ mod tests {
             before_valid_c().id,
             before_pair_results().id | PAIR_RESULTS_PROFILE_OFFSET
         );
-        assert_eq!(before_valid_c().id, 0xff_ffff_b057);
+        assert_eq!(before_valid_c().id, 0xff_ffff_b05c);
         assert_eq!(profile(before_valid_c().id), Some(before_valid_c()));
         assert_eq!(
             before_valid_c().passes,
@@ -9018,7 +9268,7 @@ mod tests {
             before_source_structure().id,
             before_valid_c().id | VALID_C_PROFILE_OFFSET
         );
-        assert_eq!(before_source_structure().id, 0x1ff_ffff_b057);
+        assert_eq!(before_source_structure().id, 0x1ff_ffff_b05c);
         assert_eq!(
             profile(before_source_structure().id),
             Some(before_source_structure())
@@ -9033,7 +9283,7 @@ mod tests {
             before_source_returns().id,
             before_source_structure().id | SOURCE_STRUCTURE_PROFILE_OFFSET
         );
-        assert_eq!(before_source_returns().id, 0x3ff_ffff_b057);
+        assert_eq!(before_source_returns().id, 0x3ff_ffff_b05c);
         assert_eq!(
             profile(before_source_returns().id),
             Some(before_source_returns())
@@ -9053,7 +9303,7 @@ mod tests {
             before_unoptimized_switches().id,
             before_source_returns().id | SOURCE_RETURNS_PROFILE_OFFSET
         );
-        assert_eq!(before_unoptimized_switches().id, 0x7ff_ffff_b057);
+        assert_eq!(before_unoptimized_switches().id, 0x7ff_ffff_b05c);
         assert_eq!(
             profile(before_unoptimized_switches().id),
             Some(before_unoptimized_switches())
@@ -9073,7 +9323,7 @@ mod tests {
             before_mba_carry_add().id,
             before_unoptimized_switches().id | UNOPTIMIZED_SWITCHES_PROFILE_OFFSET
         );
-        assert_eq!(before_mba_carry_add().id, 0xfff_ffff_b057);
+        assert_eq!(before_mba_carry_add().id, 0xfff_ffff_b05c);
         assert_eq!(
             profile(before_mba_carry_add().id),
             Some(before_mba_carry_add())
@@ -9094,7 +9344,7 @@ mod tests {
             before_loads_read_once().id,
             before_mba_carry_add().id | MBA_CARRY_ADD_PROFILE_OFFSET
         );
-        assert_eq!(before_loads_read_once().id, 0x1fff_ffff_b057);
+        assert_eq!(before_loads_read_once().id, 0x1fff_ffff_b05c);
         assert_eq!(
             profile(before_loads_read_once().id),
             Some(before_loads_read_once())
@@ -9112,7 +9362,7 @@ mod tests {
             before_explicit_operands().id,
             before_loads_read_once().id | LOADS_READ_ONCE_PROFILE_OFFSET
         );
-        assert_eq!(before_explicit_operands().id, 0x3fff_ffff_b057);
+        assert_eq!(before_explicit_operands().id, 0x3fff_ffff_b05c);
         assert_eq!(
             profile(before_explicit_operands().id),
             Some(before_explicit_operands())
@@ -9132,7 +9382,7 @@ mod tests {
             before_called_starts().id,
             before_explicit_operands().id | EXPLICIT_OPERANDS_PROFILE_OFFSET
         );
-        assert_eq!(before_called_starts().id, 0x7fff_ffff_b057);
+        assert_eq!(before_called_starts().id, 0x7fff_ffff_b05c);
         assert_eq!(
             profile(before_called_starts().id),
             Some(before_called_starts())
@@ -9152,7 +9402,7 @@ mod tests {
             before_entry_spill_types().id,
             before_called_starts().id | CALLED_STARTS_PROFILE_OFFSET
         );
-        assert_eq!(before_entry_spill_types().id, 0xffff_ffff_b057);
+        assert_eq!(before_entry_spill_types().id, 0xffff_ffff_b05c);
         assert_eq!(
             profile(before_entry_spill_types().id),
             Some(before_entry_spill_types())
@@ -9170,7 +9420,7 @@ mod tests {
             before_source_expressions().id,
             before_entry_spill_types().id | ENTRY_SPILL_TYPES_PROFILE_OFFSET
         );
-        assert_eq!(before_source_expressions().id, 0x1_ffff_ffff_b057);
+        assert_eq!(before_source_expressions().id, 0x1_ffff_ffff_b05c);
         assert_eq!(
             profile(before_source_expressions().id),
             Some(before_source_expressions())
@@ -9190,7 +9440,7 @@ mod tests {
             before_unwind_parts().id,
             before_source_expressions().id | SOURCE_EXPRESSIONS_PROFILE_OFFSET
         );
-        assert_eq!(before_unwind_parts().id, 0x5_ffff_ffff_b057);
+        assert_eq!(before_unwind_parts().id, 0x5_ffff_ffff_b05c);
         assert_eq!(
             profile(before_unwind_parts().id),
             Some(before_unwind_parts())
@@ -9211,7 +9461,7 @@ mod tests {
             before_call_boundaries().id,
             before_unwind_parts().id | UNWIND_PARTS_PROFILE_OFFSET
         );
-        assert_eq!(before_call_boundaries().id, 0x7_ffff_ffff_b057);
+        assert_eq!(before_call_boundaries().id, 0x7_ffff_ffff_b05c);
         assert_eq!(
             profile(before_call_boundaries().id),
             Some(before_call_boundaries())
@@ -9229,7 +9479,7 @@ mod tests {
             before_current_signature_reads().id,
             before_call_boundaries().id | CALL_BOUNDARIES_PROFILE_OFFSET
         );
-        assert_eq!(before_current_signature_reads().id, 0x17_ffff_ffff_b057);
+        assert_eq!(before_current_signature_reads().id, 0x17_ffff_ffff_b05c);
         assert_eq!(
             profile(before_current_signature_reads().id),
             Some(before_current_signature_reads())
@@ -9251,7 +9501,7 @@ mod tests {
             reads.id,
             before_current_signature_reads().id | CURRENT_SIGNATURE_READS_PROFILE_OFFSET
         );
-        assert_eq!(reads.id, 0x1f_ffff_ffff_b057);
+        assert_eq!(reads.id, 0x1f_ffff_ffff_b05c);
         assert_eq!(profile(reads.id), Some(reads));
         assert_eq!(
             reads.passes,
@@ -9266,7 +9516,7 @@ mod tests {
         // The floats-and-saves layer (bit 55) over current signature reads.
         let floats = before_source_conditions();
         assert_eq!(floats.id, reads.id | FLOATS_AND_SAVES_PROFILE_OFFSET);
-        assert_eq!(floats.id, 0x9f_ffff_ffff_b057);
+        assert_eq!(floats.id, 0x9f_ffff_ffff_b05c);
         assert_eq!(profile(floats.id), Some(floats));
         assert_eq!(floats.passes, reads.passes.union(PassSet::FLOATS_AND_SAVES));
         assert!(floats.has_floats_and_saves() && !reads.has_floats_and_saves());
@@ -9274,7 +9524,7 @@ mod tests {
         // saves, although its bit is lower.
         let conditions = before_same_callee_answers();
         assert_eq!(conditions.id, floats.id | SOURCE_CONDITIONS_PROFILE_OFFSET);
-        assert_eq!(conditions.id, 0xdf_ffff_ffff_b057);
+        assert_eq!(conditions.id, 0xdf_ffff_ffff_b05c);
         assert_eq!(profile(conditions.id), Some(conditions));
         assert_eq!(
             conditions.passes,
@@ -9284,7 +9534,7 @@ mod tests {
         // The same-answers layer (bit 56) over source conditions.
         let same = before_arm32_tail_entries();
         assert_eq!(same.id, conditions.id | SAME_CALLEE_ANSWERS_PROFILE_OFFSET);
-        assert_eq!(same.id, 0x1df_ffff_ffff_b057);
+        assert_eq!(same.id, 0x1df_ffff_ffff_b05c);
         assert_eq!(profile(same.id), Some(same));
         assert_eq!(
             same.passes,
@@ -9293,15 +9543,15 @@ mod tests {
         assert!(same.has_same_callee_answers() && !conditions.has_same_callee_answers());
         let tail = before_arm_shared_void_exit();
         assert_eq!(tail.id, same.id | ARM32_TAIL_ENTRIES_PROFILE_OFFSET);
-        assert_eq!(tail.id, 0x3df_ffff_ffff_b057);
+        assert_eq!(tail.id, 0x3df_ffff_ffff_b05c);
         assert_eq!(profile(tail.id), Some(tail));
         assert!(tail.has_arm32_tail_entries() && !same.has_arm32_tail_entries());
         let shared = before_leavew();
         assert_eq!(shared.id, tail.id | ARM_SHARED_VOID_EXIT_PROFILE_OFFSET);
-        assert_eq!(shared.id, 0x7df_ffff_ffff_b057);
+        assert_eq!(shared.id, 0x7df_ffff_ffff_b05c);
         let leavew = before_arm_predicated_selects();
         assert_eq!(leavew.id, shared.id | LEAVEW_PROFILE_OFFSET);
-        assert_eq!(leavew.id, 0x7ff_ffff_ffff_b057);
+        assert_eq!(leavew.id, 0x7ff_ffff_ffff_b05c);
         let selects = before_arm64e_x1();
         assert_eq!(
             selects.id,
@@ -9309,137 +9559,137 @@ mod tests {
         );
         let x1 = before_darwin_exit();
         assert_eq!(x1.id, selects.id | ARM64E_X1_PROFILE_OFFSET);
-        assert_eq!(x1.id, 0xa7ff_ffff_ffff_b057);
+        assert_eq!(x1.id, 0xa7ff_ffff_ffff_b05c);
         let exit = before_tindex_changes();
         assert_eq!(exit.id, x1.id | DARWIN_EXIT_PROFILE_OFFSET);
-        assert_eq!(exit.id, 0x1_a7ff_ffff_ffff_b057);
+        assert_eq!(exit.id, 0x1_a7ff_ffff_ffff_b05c);
         let tindex = before_float_slices();
         assert_eq!(tindex.id, exit.id | TINDEX_CHANGES_PROFILE_OFFSET);
-        assert_eq!(tindex.id, 0x3_a7ff_ffff_ffff_b057);
+        assert_eq!(tindex.id, 0x3_a7ff_ffff_ffff_b05c);
         let slices = before_x1_past_branches();
         assert_eq!(slices.id, tindex.id | FLOAT_SLICES_PROFILE_OFFSET);
-        assert_eq!(slices.id, 0x7_a7ff_ffff_ffff_b057);
+        assert_eq!(slices.id, 0x7_a7ff_ffff_ffff_b05c);
         let branches = before_slot_calls();
         assert_eq!(branches.id, slices.id | X1_PAST_BRANCHES_PROFILE_OFFSET);
-        assert_eq!(branches.id, 0xf_a7ff_ffff_ffff_b057);
+        assert_eq!(branches.id, 0xf_a7ff_ffff_ffff_b05c);
         let slots = before_a64_gaps();
         assert_eq!(slots.id, branches.id | SLOT_CALLS_PROFILE_OFFSET);
-        assert_eq!(slots.id, 0x1f_a7ff_ffff_ffff_b057);
+        assert_eq!(slots.id, 0x1f_a7ff_ffff_ffff_b05c);
         let gaps = before_tail_pointers();
         assert_eq!(gaps.id, slots.id | A64_GAPS_PROFILE_OFFSET);
-        assert_eq!(gaps.id, 0x3f_a7ff_ffff_ffff_b057);
+        assert_eq!(gaps.id, 0x3f_a7ff_ffff_ffff_b05c);
         let pointers = before_landing_pads();
         assert_eq!(pointers.id, gaps.id | TAIL_POINTERS_PROFILE_OFFSET);
-        assert_eq!(pointers.id, 0x7f_a7ff_ffff_ffff_b057);
+        assert_eq!(pointers.id, 0x7f_a7ff_ffff_ffff_b05c);
         let pads = before_call_reads();
         assert_eq!(pads.id, pointers.id | LANDING_PADS_PROFILE_OFFSET);
-        assert_eq!(pads.id, 0xff_a7ff_ffff_ffff_b057);
+        assert_eq!(pads.id, 0xff_a7ff_ffff_ffff_b05c);
         let reads = before_guarded_clamps();
         assert_eq!(reads.id, pads.id | CALL_READS_PROFILE_OFFSET);
-        assert_eq!(reads.id, 0x1ff_a7ff_ffff_ffff_b057);
+        assert_eq!(reads.id, 0x1ff_a7ff_ffff_ffff_b05c);
         let clamps = before_arm_subtract_zero_selects();
         assert_eq!(clamps.id, reads.id | GUARDED_CLAMPS_PROFILE_OFFSET);
-        assert_eq!(clamps.id, 0x3ff_a7ff_ffff_ffff_b057);
+        assert_eq!(clamps.id, 0x3ff_a7ff_ffff_ffff_b05c);
         assert_eq!(profile(clamps.id), Some(clamps));
         let subtract = before_linux_exit();
         assert_eq!(
             subtract.id,
             clamps.id | ARM_SUBTRACT_ZERO_SELECTS_PROFILE_OFFSET
         );
-        assert_eq!(subtract.id, 0x3ff_e7ff_ffff_ffff_b057);
+        assert_eq!(subtract.id, 0x3ff_e7ff_ffff_ffff_b05c);
         assert_eq!(profile(subtract.id), Some(subtract));
         let linux = before_simd_conversions();
         assert_eq!(linux.id, subtract.id | LINUX_EXIT_PROFILE_OFFSET);
-        assert_eq!(linux.id, 0x3ff_efff_ffff_ffff_b057);
+        assert_eq!(linux.id, 0x3ff_efff_ffff_ffff_b05c);
         assert_eq!(profile(linux.id), Some(linux));
         let simd = before_stack_store_coverage();
         assert_eq!(simd.id, linux.id | SIMD_CONVERSIONS_PROFILE_OFFSET);
-        assert_eq!(simd.id, 0x7ff_efff_ffff_ffff_b057);
+        assert_eq!(simd.id, 0x7ff_efff_ffff_ffff_b05c);
         assert_eq!(profile(simd.id), Some(simd));
         let coverage = before_x64_call_evidence();
         assert_eq!(coverage.id, simd.id | STACK_STORE_COVERAGE_PROFILE_OFFSET);
-        assert_eq!(coverage.id, 0xfff_efff_ffff_ffff_b057);
+        assert_eq!(coverage.id, 0xfff_efff_ffff_ffff_b05c);
         assert_eq!(profile(coverage.id), Some(coverage));
         let evidence = before_code_addresses();
         assert_eq!(evidence.id, coverage.id | X64_CALL_EVIDENCE_PROFILE_OFFSET);
-        assert_eq!(evidence.id, 0x1fff_efff_ffff_ffff_b057);
+        assert_eq!(evidence.id, 0x1fff_efff_ffff_ffff_b05c);
         assert_eq!(profile(evidence.id), Some(evidence));
         let addresses = before_frame_pointer_loads();
         assert_eq!(addresses.id, evidence.id | CODE_ADDRESSES_PROFILE_OFFSET);
-        assert_eq!(addresses.id, 0x3fff_efff_ffff_ffff_b057);
+        assert_eq!(addresses.id, 0x3fff_efff_ffff_ffff_b05c);
         assert_eq!(profile(addresses.id), Some(addresses));
         let frame = before_exact_division();
         assert_eq!(frame.id, addresses.id | FRAME_POINTER_LOADS_PROFILE_OFFSET);
-        assert_eq!(frame.id, 0x7fff_efff_ffff_ffff_b057);
+        assert_eq!(frame.id, 0x7fff_efff_ffff_ffff_b05c);
         assert_eq!(profile(frame.id), Some(frame));
         let replay = before_frame_types();
         assert_eq!(replay.id, frame.id | EXACT_DIVISION_PROFILE_OFFSET);
-        assert_eq!(replay.id, 0xffff_efff_ffff_ffff_b057);
+        assert_eq!(replay.id, 0xffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(replay.id), Some(replay));
         let names = before_spill_pointers();
         assert_eq!(names.id, replay.id | FRAME_TYPES_PROFILE_OFFSET);
-        assert_eq!(names.id, 0x1_ffff_efff_ffff_ffff_b057);
+        assert_eq!(names.id, 0x1_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(names.id), Some(names));
         let spills = before_float_compare_operands();
         assert_eq!(spills.id, names.id | SPILL_POINTERS_PROFILE_OFFSET);
-        assert_eq!(spills.id, 0x3_ffff_efff_ffff_ffff_b057);
+        assert_eq!(spills.id, 0x3_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(spills.id), Some(spills));
         let compare = before_lane_loads();
         assert_eq!(
             compare.id,
             spills.id | FLOAT_COMPARE_OPERANDS_PROFILE_OFFSET
         );
-        assert_eq!(compare.id, 0x7_ffff_efff_ffff_ffff_b057);
+        assert_eq!(compare.id, 0x7_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(compare.id), Some(compare));
         let lanes = before_operand_roles();
         assert_eq!(lanes.id, compare.id | LANE_LOADS_PROFILE_OFFSET);
-        assert_eq!(lanes.id, 0xf_ffff_efff_ffff_ffff_b057);
+        assert_eq!(lanes.id, 0xf_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(lanes.id), Some(lanes));
         let roles = before_thumb_coprocessors();
         assert_eq!(roles.id, lanes.id | OPERAND_ROLES_PROFILE_OFFSET);
-        assert_eq!(roles.id, 0x1f_ffff_efff_ffff_ffff_b057);
+        assert_eq!(roles.id, 0x1f_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(roles.id), Some(roles));
         let coprocessors = before_svc_registers();
         assert_eq!(
             coprocessors.id,
             roles.id | THUMB_COPROCESSORS_PROFILE_OFFSET
         );
-        assert_eq!(coprocessors.id, 0x3f_ffff_efff_ffff_ffff_b057);
+        assert_eq!(coprocessors.id, 0x3f_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(coprocessors.id), Some(coprocessors));
         let svc = before_return_targets();
         assert_eq!(svc.id, coprocessors.id | SVC_REGISTERS_PROFILE_OFFSET);
-        assert_eq!(svc.id, 0x7f_ffff_efff_ffff_ffff_b057);
+        assert_eq!(svc.id, 0x7f_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(svc.id), Some(svc));
         let targets = before_frame_index_aliases();
         assert_eq!(targets.id, svc.id | RETURN_TARGETS_PROFILE_OFFSET);
-        assert_eq!(targets.id, 0xff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(targets.id, 0xff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(targets.id), Some(targets));
         let aliases = before_float_result_calls();
         assert_eq!(aliases.id, targets.id | FRAME_INDEX_ALIASES_PROFILE_OFFSET);
-        assert_eq!(aliases.id, 0x4ff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(aliases.id, 0x4ff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(aliases.id), Some(aliases));
         let floats = before_pair_result_calls();
         assert_eq!(floats.id, aliases.id | FLOAT_RESULT_CALLS_PROFILE_OFFSET);
-        assert_eq!(floats.id, 0xcff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(floats.id, 0xcff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(floats.id), Some(floats));
         let reach = before_repeated_tail_jumps();
         assert_eq!(reach.id, floats.id | PAIR_RESULT_CALLS_PROFILE_OFFSET);
-        assert_eq!(reach.id, 0x1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(reach.id, 0x1cff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(reach.id), Some(reach));
         let repeated = before_mixed_tail_jumps();
         assert_eq!(repeated.id, reach.id | REPEATED_TAIL_JUMPS_PROFILE_OFFSET);
-        assert_eq!(repeated.id, 0x10_1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(repeated.id, 0x10_1cff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(repeated.id), Some(repeated));
         let mixed = before_forwarded_floats();
         assert_eq!(mixed.id, repeated.id | MIXED_TAIL_JUMPS_PROFILE_OFFSET);
-        assert_eq!(mixed.id, 0x30_1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(mixed.id, 0x30_1cff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(mixed.id), Some(mixed));
         let pointers_layer = before_unwind_owners();
         assert_eq!(
             pointers_layer.id,
             mixed.id | FORWARDED_FLOATS_PROFILE_OFFSET
         );
-        assert_eq!(pointers_layer.id, 0x70_1cff_ffff_efff_ffff_ffff_b057);
+        assert_eq!(pointers_layer.id, 0x70_1cff_ffff_efff_ffff_ffff_b05c);
         assert_eq!(profile(pointers_layer.id), Some(pointers_layer));
         assert_eq!(
             before_frame_cursors().id,
@@ -9447,7 +9697,7 @@ mod tests {
         );
         assert_eq!(
             before_frame_cursors().id,
-            (1 << 110) | 0x70_1cff_ffff_efff_ffff_ffff_b057
+            (1 << 110) | 0x70_1cff_ffff_efff_ffff_ffff_b05c
         );
         let owners = before_frame_cursors();
         assert_eq!(profile(owners.id), Some(owners));
@@ -10368,9 +10618,11 @@ mod tests {
         );
         graph.arm_mode = Some(crate::arm32::ArmMode::Arm);
         assert_eq!(for_graph(row, &graph), row);
-        let previous =
-            profile(before_itanium_names().id - I386_X87_PROFILE + PE_I386_IMPORT_THUNKS_PROFILE)
-                .unwrap();
+        let previous = profile(
+            before_itanium_names().id - I386_EXTENSION_REMAINDER_PROFILE
+                + PE_I386_IMPORT_THUNKS_PROFILE,
+        )
+        .unwrap();
         assert_eq!(base_profile_id(previous.id), PE_I386_IMPORT_THUNKS_PROFILE);
         assert!(!previous.names_arm32_frame());
         for architecture in ["aarch64", "x86_64", "i386", "mipsel"] {
@@ -10549,6 +10801,466 @@ mod tests {
         // load reads and the store writes.
         assert!(text.contains("src="), "{text}");
         assert!(text.contains("dst="), "{text}");
+        assert!(!text.contains("__opaque"), "{text}");
+    }
+
+    /// Row 88 is selected only for a PE32 i386 graph with a packed SSE
+    /// instruction whose selection is row 79, row 84, row 86 or row 87;
+    /// a graph without one keeps that selection, and row 87 and earlier
+    /// keep theirs, so the artifacts stored under them keep their bytes.
+    #[test]
+    fn row_88_selects_pe_i386_graphs_with_packed_sse_instructions() {
+        let row = i386_sse_packed();
+        assert_eq!(row.id, I386_SSE_PACKED_PROFILE);
+        assert_eq!(row.ir_schema, I386_SSE_PACKED_IR_SCHEMA_VERSION);
+        assert_eq!(profile(I386_SSE_PACKED_PROFILE), Some(row));
+        assert!(row.names_pe32_import_thunks());
+        // movaps xmm0, [eax]; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x0f, 0x28, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &graph), row);
+        let callees = super::super::calls::NoCallees;
+        assert_eq!(for_graph_with_callees(row, &graph, &callees), row);
+        let selected = for_graph(before_itanium_names(), &graph);
+        assert_eq!(base_profile_id(selected.id), I386_SSE_PACKED_PROFILE);
+        assert_eq!(profile(selected.id), Some(selected));
+        assert_eq!(for_graph(selected, &graph), selected);
+        // Row 87, the dispatcher before it, keeps row 79 for it: no
+        // direct call, no SSE scalar and no x87 instruction either.
+        assert_eq!(for_graph(i386_x87(), &graph), i386_abi());
+        assert_eq!(
+            for_graph_with_callees(i386_x87(), &graph, &callees),
+            i386_abi()
+        );
+        // With a direct call the earlier selection is row 84.
+        let calls = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x0f, 0x28, 0x00, 0xe8, 0, 0, 0, 0, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &calls), row);
+        assert_eq!(for_graph(i386_x87(), &calls), pe_i386_import_thunks());
+        // With an SSE scalar instruction too, the earlier selection is
+        // row 86 and row 88 still takes the graph.
+        let scalar = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xf3, 0x0f, 0x10, 0x00, 0x0f, 0x28, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &scalar), row);
+        assert_eq!(for_graph(i386_x87(), &scalar), i386_sse_scalar());
+        // With an x87 instruction too, the earlier selection is row 87
+        // and row 88 still takes the graph.
+        let x87 = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xd9, 0x00, 0x0f, 0x28, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &x87), row);
+        assert_eq!(for_graph(i386_x87(), &x87), i386_x87());
+        // An x87 graph without a packed SSE instruction keeps row 87
+        // under row 88's dispatcher.
+        let x87_only = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xd9, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &x87_only), i386_x87());
+        // A PE32 i386 graph with none of them keeps its earlier
+        // selection.
+        let plain = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x31, 0xc0, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &plain), i386_abi());
+        assert_eq!(
+            base_profile_id(for_graph(before_itanium_names(), &plain).id),
+            I386_ABI_PROFILE
+        );
+        // Another format keeps row 87's selection: ELF i386 does not
+        // select row 88.
+        let mut elf = graph.clone();
+        elf.format = "elf".to_owned();
+        assert_eq!(for_graph(row, &elf), for_graph(i386_x87(), &elf));
+    }
+
+    /// Packed SSE renders under the current dispatcher: the arithmetic
+    /// is an intrinsic over the whole register, not an opaque effect
+    /// that makes the rest of the function unknown.
+    #[test]
+    fn row_88_renders_packed_sse_by_name() {
+        // movaps xmm0, [eax]; addpd xmm0, xmm1; movaps [ecx], xmm0; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[
+                0x0f, 0x28, 0x00, 0x66, 0x0f, 0x58, 0xc1, 0x0f, 0x29, 0x01, 0xc3,
+            ],
+            &[],
+        )]);
+        let output =
+            super::super::pipeline::run(&graph, &super::super::pipeline::Context::current());
+        assert_eq!(base_profile_id(output.profile.id), I386_SSE_PACKED_PROFILE);
+        let text = output.decompilation.text();
+        assert!(text.contains("packed_add"), "{text}");
+        assert!(!text.contains("__opaque"), "{text}");
+    }
+
+    /// Row 89 is selected only for a PE32 i386 graph with a schema 65
+    /// instruction whose selection is row 79, row 84, row 86, row 87 or
+    /// row 88; a graph without one keeps that selection, and row 88 and
+    /// earlier keep theirs, so the artifacts stored under them keep
+    /// their bytes.
+    #[test]
+    fn row_89_selects_pe_i386_graphs_with_wide_string_instructions() {
+        let row = i386_wide_string();
+        assert_eq!(row.id, I386_WIDE_STRING_PROFILE);
+        assert_eq!(row.ir_schema, I386_WIDE_STRING_IR_SCHEMA_VERSION);
+        assert_eq!(profile(I386_WIDE_STRING_PROFILE), Some(row));
+        assert!(row.names_pe32_import_thunks());
+        // idiv ecx; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xf7, 0xf9, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &graph), row);
+        let callees = super::super::calls::NoCallees;
+        assert_eq!(for_graph_with_callees(row, &graph, &callees), row);
+        let selected = for_graph(before_itanium_names(), &graph);
+        assert_eq!(base_profile_id(selected.id), I386_WIDE_STRING_PROFILE);
+        assert_eq!(profile(selected.id), Some(selected));
+        assert_eq!(for_graph(selected, &graph), selected);
+        // Row 88, the dispatcher before it, keeps row 79 for it.
+        assert_eq!(for_graph(i386_sse_packed(), &graph), i386_abi());
+        assert_eq!(
+            for_graph_with_callees(i386_sse_packed(), &graph, &callees),
+            i386_abi()
+        );
+        // With a packed SSE instruction too, the earlier selection is
+        // row 88 and row 89 still takes the graph.
+        let packed = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x0f, 0x28, 0x00, 0xf7, 0xf9, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &packed), row);
+        assert_eq!(for_graph(i386_sse_packed(), &packed), i386_sse_packed());
+        // A packed graph without a schema 65 instruction keeps row 88
+        // under row 89's dispatcher.
+        let packed_only = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x0f, 0x28, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &packed_only), i386_sse_packed());
+        // A rep string instruction selects it too: rep movsb; ret
+        let string = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xf3, 0xa4, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &string), row);
+        // Another format keeps row 88's selection: ELF i386 does not
+        // select row 89.
+        let mut elf = graph.clone();
+        elf.format = "elf".to_owned();
+        assert_eq!(for_graph(row, &elf), for_graph(i386_sse_packed(), &elf));
+    }
+
+    /// The schema 65 forms render under the current dispatcher by
+    /// name, not as opaque effects.
+    #[test]
+    fn row_89_renders_wide_string_by_name() {
+        // cdq; idiv ecx; rep movsb; lahf; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x99, 0xf7, 0xf9, 0xf3, 0xa4, 0x9f, 0xc3],
+            &[],
+        )]);
+        let output =
+            super::super::pipeline::run(&graph, &super::super::pipeline::Context::current());
+        assert_eq!(base_profile_id(output.profile.id), I386_WIDE_STRING_PROFILE);
+        let text = output.decompilation.text();
+        assert!(text.contains("x86_divide"), "{text}");
+        assert!(!text.contains("__opaque"), "{text}");
+    }
+
+    /// Row 90 is selected only for a PE32 i386 graph with a schema 66
+    /// instruction whose selection is row 79, row 84, row 86, row 87,
+    /// row 88 or row 89; a graph without one keeps that selection, and
+    /// row 89 and earlier keep theirs, so the artifacts stored under
+    /// them keep their bytes.
+    #[test]
+    fn row_90_selects_pe_i386_graphs_with_packed_remainder_instructions() {
+        let row = i386_packed_remainder();
+        assert_eq!(row.id, I386_PACKED_REMAINDER_PROFILE);
+        assert_eq!(row.ir_schema, I386_PACKED_REMAINDER_IR_SCHEMA_VERSION);
+        assert_eq!(profile(I386_PACKED_REMAINDER_PROFILE), Some(row));
+        assert!(row.names_pe32_import_thunks());
+        // pmovmskb eax, xmm1; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x66, 0x0f, 0xd7, 0xc1, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &graph), row);
+        let callees = super::super::calls::NoCallees;
+        assert_eq!(for_graph_with_callees(row, &graph, &callees), row);
+        let selected = for_graph(before_itanium_names(), &graph);
+        assert_eq!(base_profile_id(selected.id), I386_PACKED_REMAINDER_PROFILE);
+        assert_eq!(profile(selected.id), Some(selected));
+        assert_eq!(for_graph(selected, &graph), selected);
+        // Row 89, the dispatcher before it, keeps row 79 for it.
+        assert_eq!(for_graph(i386_wide_string(), &graph), i386_abi());
+        assert_eq!(
+            for_graph_with_callees(i386_wide_string(), &graph, &callees),
+            i386_abi()
+        );
+        // With a schema 65 instruction too, the earlier selection is
+        // row 89 and row 90 still takes the graph.
+        let wide = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xf7, 0xf9, 0x66, 0x0f, 0xd7, 0xc1, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &wide), row);
+        assert_eq!(for_graph(i386_wide_string(), &wide), i386_wide_string());
+        // A schema 65 graph without a schema 66 instruction keeps row
+        // 89 under row 90's dispatcher.
+        let wide_only = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xf7, 0xf9, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &wide_only), i386_wide_string());
+        // A compare mask selects it too: cmpeqps xmm0, xmm1; ret
+        let compare = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x0f, 0xc2, 0xc1, 0x00, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &compare), row);
+        // Another format keeps row 89's selection: ELF i386 does not
+        // select row 90.
+        let mut elf = graph.clone();
+        elf.format = "elf".to_owned();
+        assert_eq!(for_graph(row, &elf), for_graph(i386_wide_string(), &elf));
+    }
+
+    /// The schema 66 forms render under the current dispatcher by
+    /// name, not as opaque effects.
+    #[test]
+    fn row_90_renders_packed_remainder_by_name() {
+        // movaps xmm0, [eax]; cmpeqps xmm0, xmm1; pmovmskb eax, xmm0;
+        // stmxcsr [ecx]; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[
+                0x0f, 0x28, 0x00, 0x0f, 0xc2, 0xc1, 0x00, 0x66, 0x0f, 0xd7, 0xc0, 0x0f, 0xae, 0x19,
+                0xc3,
+            ],
+            &[],
+        )]);
+        let output =
+            super::super::pipeline::run(&graph, &super::super::pipeline::Context::current());
+        assert_eq!(
+            base_profile_id(output.profile.id),
+            I386_PACKED_REMAINDER_PROFILE
+        );
+        let text = output.decompilation.text();
+        assert!(text.contains("packed_compare_equal"), "{text}");
+        assert!(!text.contains("__opaque"), "{text}");
+    }
+
+    #[test]
+    fn row_91_selects_pe_i386_graphs_with_integer_remainder_instructions() {
+        let row = i386_integer_remainder();
+        assert_eq!(row.id, I386_INTEGER_REMAINDER_PROFILE);
+        assert_eq!(row.ir_schema, I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION);
+        assert_eq!(profile(I386_INTEGER_REMAINDER_PROFILE), Some(row));
+        assert!(row.names_pe32_import_thunks());
+        // rol eax, 3; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xc1, 0xc0, 0x03, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &graph), row);
+        let callees = super::super::calls::NoCallees;
+        assert_eq!(for_graph_with_callees(row, &graph, &callees), row);
+        let selected = for_graph(before_itanium_names(), &graph);
+        assert_eq!(base_profile_id(selected.id), I386_INTEGER_REMAINDER_PROFILE);
+        assert_eq!(profile(selected.id), Some(selected));
+        assert_eq!(for_graph(selected, &graph), selected);
+        // Row 90, the dispatcher before it, keeps row 79 for it.
+        assert_eq!(for_graph(i386_packed_remainder(), &graph), i386_abi());
+        assert_eq!(
+            for_graph_with_callees(i386_packed_remainder(), &graph, &callees),
+            i386_abi()
+        );
+        // With a schema 66 instruction too, the earlier selection is
+        // row 90 and row 91 still takes the graph.
+        let packed = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x66, 0x0f, 0xd7, 0xc1, 0xc1, 0xc0, 0x03, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &packed), row);
+        assert_eq!(
+            for_graph(i386_packed_remainder(), &packed),
+            i386_packed_remainder()
+        );
+        // A schema 66 graph without a schema 67 instruction keeps row
+        // 90 under row 91's dispatcher.
+        let packed_only = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0x66, 0x0f, 0xd7, 0xc1, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &packed_only), i386_packed_remainder());
+        // A trap and a count branch select it too: int 0x80 ends its
+        // block, loop $ branches to itself.
+        let trap = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xcd, 0x80],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &trap), row);
+        let counted = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xe2, 0xfe],
+            &[0x401000],
+        )]);
+        assert_eq!(for_graph(row, &counted), row);
+        // INT3 alone does not: the graph lift has recorded it as a
+        // breakpoint trap since IR schema 49.
+        let breakpoint = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xcc],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &breakpoint), i386_abi());
+        // Another format keeps row 90's selection: ELF i386 does not
+        // select row 91.
+        let mut elf = graph.clone();
+        elf.format = "elf".to_owned();
+        assert_eq!(
+            for_graph(row, &elf),
+            for_graph(i386_packed_remainder(), &elf)
+        );
+    }
+
+    /// The schema 67 forms render under the current dispatcher, not
+    /// as opaque effects.
+    #[test]
+    fn row_91_renders_integer_remainder_without_opaque_effects() {
+        // rol eax, 3; bt eax, ecx; bswap ecx; cpuid; pushfd; popfd;
+        // mov eax, ds; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[
+                0xc1, 0xc0, 0x03, 0x0f, 0xa3, 0xc8, 0x0f, 0xc9, 0x0f, 0xa2, 0x9c, 0x9d, 0x8c, 0xd8,
+                0xc3,
+            ],
+            &[],
+        )]);
+        let output =
+            super::super::pipeline::run(&graph, &super::super::pipeline::Context::current());
+        // PUSHFD/POPFD select row 92: schema 67's mnemonic match
+        // missed the 32-bit forms, and schema 68 repairs them.
+        assert_eq!(
+            base_profile_id(output.profile.id),
+            I386_EXTENSION_REMAINDER_PROFILE
+        );
+        let text = output.decompilation.text();
+        assert!(!text.contains("__opaque"), "{text}");
+    }
+
+    #[test]
+    fn row_92_selects_pe_i386_graphs_with_extension_remainder_instructions() {
+        let row = i386_extension_remainder();
+        assert_eq!(row.id, I386_EXTENSION_REMAINDER_PROFILE);
+        assert_eq!(row.ir_schema, I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION);
+        assert_eq!(profile(I386_EXTENSION_REMAINDER_PROFILE), Some(row));
+        assert!(row.names_pe32_import_thunks());
+        // vpxor xmm1, xmm1, xmm1; xgetbv; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xc5, 0xf1, 0xef, 0xc9, 0x0f, 0x01, 0xd0, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &graph), row);
+        let callees = super::super::calls::NoCallees;
+        assert_eq!(for_graph_with_callees(row, &graph, &callees), row);
+        let selected = for_graph(before_itanium_names(), &graph);
+        assert_eq!(
+            base_profile_id(selected.id),
+            I386_EXTENSION_REMAINDER_PROFILE
+        );
+        assert_eq!(profile(selected.id), Some(selected));
+        assert_eq!(for_graph(selected, &graph), selected);
+        // Row 91, the dispatcher before it, keeps row 79 for it.
+        assert_eq!(for_graph(i386_integer_remainder(), &graph), i386_abi());
+        // With a schema 67 instruction too, the earlier selection is
+        // row 91 and row 92 still takes the graph: rol eax, 3 first.
+        let both = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xc1, 0xc0, 0x03, 0xc5, 0xf1, 0xef, 0xc9, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &both), row);
+        assert_eq!(
+            for_graph(i386_integer_remainder(), &both),
+            i386_integer_remainder()
+        );
+        // A schema 67 graph without a schema 68 instruction keeps row
+        // 91 under row 92's dispatcher.
+        let integer_only = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[0xc1, 0xc0, 0x03, 0xc3],
+            &[],
+        )]);
+        assert_eq!(for_graph(row, &integer_only), i386_integer_remainder());
+        // Another format keeps row 91's selection: ELF i386 does not
+        // select row 92.
+        let mut elf = graph.clone();
+        elf.format = "elf".to_owned();
+        assert_eq!(
+            for_graph(row, &elf),
+            for_graph(i386_integer_remainder(), &elf)
+        );
+    }
+
+    /// The schema 68 forms render under the current dispatcher, not
+    /// as opaque effects.
+    #[test]
+    fn row_92_renders_extension_remainder_without_opaque_effects() {
+        // vpxor xmm1, xmm1, xmm1; vpcmpeqb xmm0, xmm1, [ecx];
+        // vpmovmskb eax, xmm0; xgetbv; pcmpistri xmm0, [edi-16], 0x40;
+        // xchg eax, [ecx]; pushfd; popfd; pushad; popad; vzeroupper;
+        // rep add edx, [eax]; ret
+        let graph = crate::x86_32_abi::tests::graph(vec![crate::x86_32_abi::tests::block(
+            0x401000,
+            &[
+                0xc5, 0xf1, 0xef, 0xc9, 0xc5, 0xf1, 0x74, 0x01, 0xc5, 0xf9, 0xd7, 0xc0, 0x0f, 0x01,
+                0xd0, 0x66, 0x0f, 0x3a, 0x63, 0x47, 0xf0, 0x40, 0x87, 0x01, 0x9c, 0x9d, 0x60, 0x61,
+                0xc5, 0xf8, 0x77, 0xf3, 0x03, 0x10, 0xc3,
+            ],
+            &[],
+        )]);
+        let output =
+            super::super::pipeline::run(&graph, &super::super::pipeline::Context::current());
+        assert_eq!(
+            base_profile_id(output.profile.id),
+            I386_EXTENSION_REMAINDER_PROFILE
+        );
+        let text = output.decompilation.text();
+        assert!(text.contains("x86_xgetbv"), "{text}");
+        assert!(text.contains("x86_pcmpistri"), "{text}");
         assert!(!text.contains("__opaque"), "{text}");
     }
 

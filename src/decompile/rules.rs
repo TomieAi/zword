@@ -1720,12 +1720,16 @@ fn cond_compare_exchange(cx: &mut Cx<'_>, v: ValueId) -> Option<Action> {
     };
     let (effect, reads, writes, args) = effect_of(cx, of)?;
     let Effect::X86CompareExchange {
-        destination, bits, ..
+        destination,
+        bits,
+        address_bits,
+        ..
     } = effect
     else {
         return None;
     };
-    if matches!(&destination, Location::Register { slice } if slice.root == "rax")
+    let accumulator = crate::ir::x86_implicit_root(address_bits, "rax")?;
+    if matches!(&destination, Location::Register { slice } if slice.root == accumulator)
         || !matches!(bits, 8 | 16 | 32 | 64)
     {
         return None;
@@ -1734,7 +1738,9 @@ fn cond_compare_exchange(cx: &mut Cx<'_>, v: ValueId) -> Option<Action> {
         .get(usize::from(index))
         .is_some_and(|&var| cx.is_variable(var, &Variable::Flags));
     wrote_flags.then_some(())?;
-    let rax = cx.variable(&Variable::Register { root: "rax".into() })?;
+    let rax = cx.variable(&Variable::Register {
+        root: accumulator.into(),
+    })?;
     let before = read_arg(&reads, &args, rax)?;
     let after_index = u8::try_from(writes.iter().position(|&var| var == rax)?).ok()?;
     let width = cx.bits(before);

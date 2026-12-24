@@ -1689,6 +1689,7 @@ fn unmodeled_state_is_poison_and_stops_the_trace_where_it_decides() {
             op: crate::ir::X86StringOp::Move,
             element_bits: 8,
             repeat: crate::ir::X86Repeat::Count,
+            address_bits: 64,
         }],
     )]);
     assert_eq!(
@@ -1819,6 +1820,7 @@ fn x86_division_follows_the_manual_and_faults_before_writing() {
             divisor: constant(divisor, bits),
             bits,
             signed,
+            address_bits: 64,
         }])
     };
     // DIV r64: 100 / 7 = 14 remainder 2.
@@ -1898,6 +1900,7 @@ fn x86_exchange_rotate_shift_and_flag_load_follow_the_manual() {
         destination: register("rbx", 0, 64),
         source: read(register("rcx", 0, 64)),
         bits: 64,
+        address_bits: 64,
     }]);
     // Equal: the destination takes the source and ZF is set.
     let trace = run_program(vec![
@@ -1977,7 +1980,7 @@ fn x86_exchange_rotate_shift_and_flag_load_follow_the_manual() {
             right: constant(2, 8),
             bits: 8,
         }]),
-        exact(vec![Effect::X86LoadAh]),
+        exact(vec![Effect::X86LoadAh { address_bits: 64 }]),
     ]);
     assert_eq!(trace.machine.register("rax"), Some(0x9700));
 }
@@ -1999,6 +2002,7 @@ fn repeated_string_instructions_run_to_completion() {
             op: X86StringOp::Store,
             element_bits: 8,
             repeat: X86Repeat::Count,
+            address_bits: 64,
         }]),
     ]);
     assert_eq!(
@@ -2031,6 +2035,7 @@ fn repeated_string_instructions_run_to_completion() {
             op: X86StringOp::Compare,
             element_bits: 8,
             repeat: X86Repeat::WhileEqual,
+            address_bits: 64,
         }]),
     ]);
     assert_eq!(trace.machine.register("rcx"), Some(1));

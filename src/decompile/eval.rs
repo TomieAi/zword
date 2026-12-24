@@ -1571,17 +1571,23 @@ impl Machine {
                 multiplier,
                 bits,
                 signed: sign,
+                address_bits,
             } => {
-                if !matches!(bits, 8 | 16 | 32 | 64) {
+                if !matches!(bits, 8 | 16 | 32 | 64)
+                    || !matches!(address_bits, 32 | 64)
+                    || (*address_bits == 32 && *bits == 64)
+                {
                     return unmodeled("wide multiply width");
                 }
                 let bits = *bits;
-                let rax = self.register("rax");
+                let accumulator = crate::ir::x86_implicit_root(*address_bits, "rax").unwrap();
+                let high_root = crate::ir::x86_implicit_root(*address_bits, "rdx").unwrap();
+                let rax = self.register(accumulator);
                 let multiplier = self.value(multiplier)?;
-                let old_rdx = self.register("rdx");
-                staged.mark(Key::Register("rax".to_owned()), index);
+                let old_rdx = self.register(high_root);
+                staged.mark(Key::Register(accumulator.to_owned()), index);
                 if bits != 8 {
-                    staged.mark(Key::Register("rdx".to_owned()), index);
+                    staged.mark(Key::Register(high_root.to_owned()), index);
                 }
                 staged.mark(Key::Flags, index);
                 let product = match (rax, multiplier) {
@@ -1618,23 +1624,23 @@ impl Machine {
                         };
                         staged
                             .registers
-                            .push(("rax".to_owned(), merge(rax, ax, 16)));
+                            .push((accumulator.to_owned(), merge(rax, ax, 16)));
                     }
                     16 => {
                         staged
                             .registers
-                            .push(("rax".to_owned(), merge(rax, low, 16)));
+                            .push((accumulator.to_owned(), merge(rax, low, 16)));
                         staged
                             .registers
-                            .push(("rdx".to_owned(), merge(old_rdx, high, 16)));
+                            .push((high_root.to_owned(), merge(old_rdx, high, 16)));
                     }
                     32 => {
-                        staged.registers.push(("rax".to_owned(), low));
-                        staged.registers.push(("rdx".to_owned(), high));
+                        staged.registers.push((accumulator.to_owned(), low));
+                        staged.registers.push((high_root.to_owned(), high));
                     }
                     _ => {
-                        staged.registers.push(("rax".to_owned(), low));
-                        staged.registers.push(("rdx".to_owned(), high));
+                        staged.registers.push((accumulator.to_owned(), low));
+                        staged.registers.push((high_root.to_owned(), high));
                     }
                 }
             }
@@ -1858,11 +1864,11 @@ impl Machine {
                     staged.bounded.push(Key::Memory);
                 }
             }
-            Effect::X86System { op } => match op {
+            Effect::X86System { op, address_bits } => match op {
                 X86SystemOp::UndefinedOpcode | X86SystemOp::FastFail => {
                     staged.controls.push(Control::Trap)
                 }
-                X86SystemOp::Breakpoint | X86SystemOp::Halt => {}
+                X86SystemOp::Breakpoint | X86SystemOp::Halt | X86SystemOp::Interrupt { .. } => {}
                 // The bounded opaque effect the lifter pairs with SYSCALL
                 // lists every location the system call may change.
                 X86SystemOp::Syscall => {}
@@ -1894,15 +1900,19 @@ impl Machine {
                 }
                 // Processor identification data and the time-stamp counter
                 // are not determined by the IR.
-                X86SystemOp::Cpuid | X86SystemOp::Rdtsc => {
-                    let roots: &[&str] = if *op == X86SystemOp::Cpuid {
+                X86SystemOp::Cpuid | X86SystemOp::Rdtsc | X86SystemOp::Xgetbv => {
+                    if !matches!(address_bits, 32 | 64) {
+                        return unmodeled("system register width");
+                    }
+                    let names: &[&str] = if *op == X86SystemOp::Cpuid {
                         &["rax", "rbx", "rcx", "rdx"]
                     } else {
                         &["rax", "rdx"]
                     };
-                    for root in roots {
-                        staged.mark(Key::Register((*root).to_owned()), index);
-                        staged.registers.push(((*root).to_owned(), None));
+                    for name in names {
+                        let root = crate::ir::x86_implicit_root(*address_bits, name).unwrap();
+                        staged.mark(Key::Register(root.to_owned()), index);
+                        staged.registers.push((root.to_owned(), None));
                     }
                 }
             },
@@ -1910,7 +1920,8 @@ impl Machine {
                 divisor,
                 bits,
                 signed,
-            } => self.stage_x86_divide(staged, index, divisor, *bits, *signed)?,
+                address_bits,
+            } => self.stage_x86_divide(staged, index, divisor, *bits, *signed, *address_bits)?,
             Effect::X86BitTest {
                 target,
                 index: bit,
@@ -1926,7 +1937,15 @@ impl Machine {
                 destination,
                 source,
                 bits,
-            } => self.stage_x86_compare_exchange(staged, index, destination, source, *bits)?,
+                address_bits,
+            } => self.stage_x86_compare_exchange(
+                staged,
+                index,
+                destination,
+                source,
+                *bits,
+                *address_bits,
+            )?,
             Effect::X86RotateCarry {
                 destination,
                 count,
@@ -1948,7 +1967,10 @@ impl Machine {
                 *left,
                 *bits,
             )?,
-            Effect::X86LoadAh => {
+            Effect::X86LoadAh { address_bits } => {
+                if !matches!(address_bits, 32 | 64) {
+                    return unmodeled("lahf address width");
+                }
                 let flags = self.flags;
                 let ah = (|| {
                     Some(
@@ -1961,17 +1983,64 @@ impl Machine {
                     )
                 })();
                 let slice = RegisterSlice {
-                    root: "rax".into(),
+                    root: crate::ir::x86_implicit_root(*address_bits, "rax")
+                        .unwrap()
+                        .into(),
                     low_bit: 8,
                     bits: 8,
                 };
                 self.stage_register(staged, index, &slice, ah, false)?;
             }
+            Effect::X86FlagsTransfer { push, bits } => {
+                if !matches!(bits, 16 | 32) {
+                    return unmodeled("flags transfer width");
+                }
+                let bytes = u128::from(bits / 8);
+                let esp = self.register("esp").map(|esp| esp & mask(32));
+                let slice = RegisterSlice {
+                    root: "esp".into(),
+                    low_bit: 0,
+                    bits: 32,
+                };
+                if *push {
+                    let at = esp.map(|esp| esp.wrapping_sub(bytes) & mask(32));
+                    // The word's system bits are untracked, so the stored
+                    // value is not determined even when the arithmetic
+                    // flags are known.
+                    self.stage_store(staged, index, at, *bits, None)?;
+                    self.stage_register(staged, index, &slice, at, false)?;
+                } else {
+                    let at = esp.map(|esp| esp.wrapping_add(bytes) & mask(32));
+                    self.stage_register(staged, index, &slice, at, false)?;
+                    self.stage_flags(staged, index, FlagsValue::default());
+                    staged.mark(Key::Direction, index);
+                    staged.direction = Some(None);
+                }
+            }
+            // PCMPISTRI and kin (IR schema 68): the comparison result
+            // is not determined by the IR, so ECX or XMM0 and the
+            // arithmetic flags are undetermined after it.
+            Effect::X86PackedStringCompare {
+                mask, left, right, ..
+            } => {
+                self.value(left)?;
+                self.value(right)?;
+                let slice = RegisterSlice {
+                    root: if *mask { "xmm0" } else { "ecx" }.into(),
+                    low_bit: 0,
+                    bits: if *mask { 128 } else { 32 },
+                };
+                self.stage_register(staged, index, &slice, None, false)?;
+                self.stage_flags(staged, index, FlagsValue::default());
+            }
             Effect::X86String {
                 op,
                 element_bits,
                 repeat,
-            } => self.stage_x86_string(staged, index, *op, *element_bits, *repeat)?,
+                address_bits,
+            } => {
+                self.stage_x86_string(staged, index, *op, *element_bits, *repeat, *address_bits)?
+            }
             Effect::Aarch64PointerAuth {
                 pointer,
                 modifier,
@@ -2712,12 +2781,18 @@ impl Machine {
         divisor: &Value,
         bits: u16,
         sign: bool,
+        address_bits: u8,
     ) -> Result<(), Unmodeled> {
-        if !matches!(bits, 8 | 16 | 32 | 64) {
+        if !matches!(bits, 8 | 16 | 32 | 64)
+            || !matches!(address_bits, 32 | 64)
+            || (address_bits == 32 && bits == 64)
+        {
             return unmodeled("divide width");
         }
-        let rax = self.register("rax");
-        let rdx = self.register("rdx");
+        let accumulator = crate::ir::x86_implicit_root(address_bits, "rax").unwrap();
+        let high_root = crate::ir::x86_implicit_root(address_bits, "rdx").unwrap();
+        let rax = self.register(accumulator);
+        let rdx = self.register(high_root);
         let divisor = self.value(divisor)?.map(|value| value & mask(bits));
         let dividend = match bits {
             8 => rax.map(|rax| rax & 0xffff),
@@ -2769,23 +2844,23 @@ impl Machine {
                     (Some(quotient), Some(remainder)) => Some(quotient | (remainder << 8)),
                     _ => None,
                 };
-                self.stage_register(staged, effect, &slice("rax", 0, 16), ax, false)?;
+                self.stage_register(staged, effect, &slice(accumulator, 0, 16), ax, false)?;
             }
             _ => {
                 let narrow = bits as u8;
                 self.stage_register(
                     staged,
                     effect,
-                    &slice("rax", 0, narrow),
+                    &slice(accumulator, 0, narrow),
                     quotient,
-                    bits == 32,
+                    bits == 32 && address_bits == 64,
                 )?;
                 self.stage_register(
                     staged,
                     effect,
-                    &slice("rdx", 0, narrow),
+                    &slice(high_root, 0, narrow),
                     remainder,
-                    bits == 32,
+                    bits == 32 && address_bits == 64,
                 )?;
             }
         }
@@ -2906,11 +2981,16 @@ impl Machine {
         destination: &Location,
         source: &Value,
         bits: u16,
+        address_bits: u8,
     ) -> Result<(), Unmodeled> {
-        if !matches!(bits, 8 | 16 | 32 | 64) {
+        if !matches!(bits, 8 | 16 | 32 | 64)
+            || !matches!(address_bits, 32 | 64)
+            || (address_bits == 32 && bits == 64)
+        {
             return unmodeled("compare exchange width");
         }
-        let accumulator = self.register("rax").map(|rax| rax & mask(bits));
+        let accumulator_root = crate::ir::x86_implicit_root(address_bits, "rax").unwrap();
+        let accumulator = self.register(accumulator_root).map(|rax| rax & mask(bits));
         let (at, old) = self.location_value(destination)?;
         let source = self.value(source)?.map(|value| value & mask(bits));
         let flags = flags(
@@ -2923,12 +3003,14 @@ impl Machine {
         )?;
         self.stage_flags(staged, effect, flags);
         let rax = RegisterSlice {
-            root: "rax".into(),
+            root: accumulator_root.into(),
             low_bit: 0,
             bits: bits as u8,
         };
-        let same_register =
-            matches!(destination, Location::Register { slice } if slice.root == "rax");
+        let same_register = matches!(
+            destination,
+            Location::Register { slice } if slice.root == accumulator_root
+        );
         match (accumulator, old) {
             (Some(accumulator), Some(old)) if accumulator == old => {
                 self.stage_location(staged, effect, destination, at, source)?;
@@ -3081,15 +3163,21 @@ impl Machine {
         op: X86StringOp,
         element_bits: u16,
         repeat: X86Repeat,
+        address_bits: u8,
     ) -> Result<(), Unmodeled> {
-        if !matches!(element_bits, 8 | 16 | 32 | 64) {
+        if !matches!(element_bits, 8 | 16 | 32 | 64)
+            || !matches!(address_bits, 32 | 64)
+            || (address_bits == 32 && element_bits == 64)
+        {
             return unmodeled("string element width");
         }
+        let root = |name: &str| crate::ir::x86_implicit_root(address_bits, name).unwrap();
+        let address_mask = mask(u16::from(address_bits));
         let step = u128::from(element_bits / 8);
-        let mut rsi = self.register("rsi");
-        let mut rdi = self.register("rdi");
-        let mut rcx = self.register("rcx");
-        let mut rax = self.register("rax");
+        let mut rsi = self.register(root("rsi")).map(|value| value & address_mask);
+        let mut rdi = self.register(root("rdi")).map(|value| value & address_mask);
+        let mut rcx = self.register(root("rcx")).map(|value| value & address_mask);
+        let mut rax = self.register(root("rax"));
         let mut flags = self.flags;
         let mut written: HashMap<u64, Option<u8>> = HashMap::new();
         let mut order: Vec<(u64, u16, Scalar)> = Vec::new();
@@ -3131,9 +3219,9 @@ impl Machine {
         let advance = |index: Scalar| {
             index.map(|index| {
                 if direction == 0 {
-                    index.wrapping_add(step) & mask(64)
+                    index.wrapping_add(step) & address_mask
                 } else {
-                    index.wrapping_sub(step) & mask(64)
+                    index.wrapping_sub(step) & address_mask
                 }
             })
         };
@@ -3224,10 +3312,10 @@ impl Machine {
                 }
             }
         }
-        let register = |root: &str| RegisterSlice {
-            root: root.into(),
+        let register = |name: &str| RegisterSlice {
+            root: root(name).into(),
             low_bit: 0,
-            bits: 64,
+            bits: address_bits,
         };
         for (at, bits, value) in order {
             self.stage_store(staged, effect, Some(u128::from(at)), bits, value)?;
@@ -3366,7 +3454,10 @@ pub fn run_ir_with_image(
                     matches!(
                         effect,
                         Effect::X86System {
-                            op: X86SystemOp::Breakpoint | X86SystemOp::Halt
+                            op: X86SystemOp::Breakpoint
+                                | X86SystemOp::Halt
+                                | X86SystemOp::Interrupt { .. },
+                            ..
                         } | Effect::Call { .. }
                             | Effect::AbiCall { .. }
                     )

@@ -5,7 +5,10 @@
 //! A constant of a function whose every use reads it as an address (a call
 //! argument, a returned or stored value, a load or store address, an offset
 //! base, an equality comparison) and that points at the start of a string
-//! of a read-only string section prints as that string's C literal; one that
+//! of a read-only string section prints as that string's C literal; from
+//! IR schema 65 (PE32 i386) a 32-bit constant is a whole pointer and
+//! prints so in every pointer use, not only as a call argument, keeping a
+//! named string's name beside its address in the comment; one that
 //! points into a data object a symbol table or a PE export names prints as
 //! `&name`, with `+ offset` for an interior address. Every other constant
 //! keeps its address.
@@ -17,6 +20,11 @@
 //! `assumed`, and the text keeps the address in a comment after it, so the
 //! citation stays checkable. A string is read only from a section that is
 //! neither writable nor executable: the bytes cannot change at run time.
+//! From IR schema 65 (PE32 i386) a plausible string of a writable,
+//! non-executable section prints the same way, as IDA's constant-string
+//! pseudocode does: the literal is the section's initial contents and
+//! the address stays in the comment, so what the bytes spell is
+//! observed and only their staying so is assumed.
 //!
 //! Even when the literal itself is one token, a data name can change
 //! declarations and the token count in provenance. Eligible Mach-O
@@ -134,6 +142,13 @@ pub trait LiteralSource {
 
     /// Up to `max` bytes of a read-only string section from `address` on.
     fn string_window(&self, address: u64, max: usize) -> Option<StringWindow>;
+    /// As `string_window`, from a writable non-executable section: the
+    /// initial contents a PE32 image merged its strings into (no
+    /// `.rdata`). Read only from IR schema 65, where a 32-bit constant
+    /// is a whole pointer; earlier profiles keep their bytes.
+    fn writable_string_window(&self, _address: u64, _max: usize) -> Option<StringWindow> {
+        None
+    }
     /// As `string_window`, for the readable-structure layer: also the
     /// image's log-format strings, and the shared tail of a longer string
     /// reads as starting after a NUL.
@@ -392,7 +407,7 @@ impl Constants {
             if !identifier(name) || generated_name(name) || reserved.contains(name) {
                 continue;
             }
-            let uses = classify(function, users, id);
+            let uses = classify(function, users, id, false);
             if uses.other
                 || !(uses.argument || uses.value || uses.address || uses.offset || uses.compare)
             {
@@ -552,6 +567,13 @@ pub(crate) fn resolve_layered(
         return out;
     }
     let bounded_reads = profile.is_some_and(|p| p.has_ssa_provenance());
+    // From IR schema 65 (semantic row 89, PE32 i386) a 32-bit constant
+    // is a whole pointer, not the low half of a 64-bit address: it
+    // prints as the string or name it points at in every pointer use,
+    // not only as a call argument (`RecoveredCall::arg_strings`).
+    // Earlier profiles keep their bytes.
+    let narrow_pointers =
+        profile.is_some_and(|p| p.ir_schema >= crate::ir::I386_WIDE_STRING_IR_SCHEMA_VERSION);
     let names = profile.filter(|p| p.has_names());
     let import_slots = names.is_some_and(|p| p.has_use_types());
     let code_addresses = names.is_some_and(|p| p.has_code_addresses());
@@ -561,7 +583,7 @@ pub(crate) fn resolve_layered(
         let Some(address) = candidate(function, id) else {
             continue;
         };
-        let uses = classify(function, &users, id);
+        let uses = classify(function, &users, id, narrow_pointers);
         if uses.other {
             continue;
         }
@@ -589,12 +611,21 @@ pub(crate) fn resolve_layered(
                     };
                     let max = max.min(available);
                     let answer = if function_starts && retry {
-                        source.layer_literal_retry(address, max)?
+                        source.layer_literal_retry(address, max)
                     } else if function_starts {
-                        WindowAnswer::Bytes(source.layer_string_window(address, max)?)
+                        source
+                            .layer_string_window(address, max)
+                            .map(WindowAnswer::Bytes)
                     } else {
-                        WindowAnswer::Bytes(source.string_window(address, max)?)
-                    };
+                        source.string_window(address, max).map(WindowAnswer::Bytes)
+                    }
+                    .or_else(|| {
+                        narrow_pointers.then(|| {
+                            source
+                                .writable_string_window(address, max)
+                                .map(WindowAnswer::Bytes)
+                        })?
+                    })?;
                     out.stats.bytes_read += answer.charged_len(max) as u32 + 1;
                     // A retry may consume the last byte on the last constant.
                     if bounded_reads && out.stats.bytes_read as usize == MAX_BYTES {
@@ -620,9 +651,22 @@ pub(crate) fn resolve_layered(
             } else {
                 literal.text
             };
+            // A named string keeps its name beside the address, as
+            // IDA shows both; only on the 32-bit path, so the text of
+            // earlier profiles does not change.
+            let name = (bits == 32 && narrow_pointers)
+                .then(|| source.data_symbol(address))
+                .flatten()
+                .filter(|(start, name)| {
+                    *start == address && identifier(name) && !generated_name(name)
+                })
+                .map(|(_, name)| format!("{name} "))
+                .unwrap_or_default();
             let comment = match literal.truncated {
-                Some(length) => format!(" /* {address:#x}, truncated, {length} bytes */"),
-                None => format!(" /* {address:#x} */"),
+                Some(length) => {
+                    format!(" /* {name}{address:#x}, truncated, {length} bytes */")
+                }
+                None => format!(" /* {name}{address:#x} */"),
             };
             out.stats.strings += 1;
             out.shown.insert(
@@ -784,9 +828,14 @@ fn users(function: &Function) -> ByValue<User> {
 
 /// How the uses of the constant `id`, followed through phis, selects and
 /// zero extensions, read it.
-fn classify(function: &Function, users: &ByValue<User>, id: ValueId) -> Uses {
+fn classify(
+    function: &Function,
+    users: &ByValue<User>,
+    id: ValueId,
+    narrow_pointers: bool,
+) -> Uses {
     let mut uses = Uses::default();
-    let narrow = function.value(id).bits == 32;
+    let narrow = function.value(id).bits == 32 && !narrow_pointers;
     // (value, widened to 64 bits, read straight from the constant)
     let mut stack: smallvec::SmallVec<[(ValueId, bool, bool); 8]> =
         smallvec::smallvec![(id, !narrow, true)];

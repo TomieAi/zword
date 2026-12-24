@@ -286,7 +286,9 @@ impl Machine {
                     X86BitUpdate::Complement => Some(!target.expect("defined flag")),
                 };
             }
-            Effect::X86LoadAh => {
+            Effect::X86LoadAh { address_bits } => {
+                let accumulator =
+                    super::x86_implicit_root(*address_bits, "rax").expect("lahf address width");
                 let flags = &self.flags;
                 let bit = |flag: Option<bool>, position: u32| {
                     u64::from(flag.expect("defined flag")) << position
@@ -297,8 +299,8 @@ impl Machine {
                     | bit(flags.pf, 2)
                     | 2
                     | bit(flags.cf, 0);
-                let rax = (self.register("rax") & !0xff00) | (ah << 8);
-                after.registers.insert("rax".to_owned(), rax);
+                let rax = (self.register(accumulator) & !0xff00) | (ah << 8);
+                after.registers.insert(accumulator.to_owned(), rax);
             }
             Effect::X86RotateCarry {
                 destination,
@@ -389,8 +391,11 @@ impl Machine {
                 destination,
                 source,
                 bits,
+                address_bits,
             } => {
-                let accumulator = self.register("rax") & mask(*bits);
+                let accumulator_root = super::x86_implicit_root(*address_bits, "rax")
+                    .expect("compare exchange accumulator width");
+                let accumulator = self.register(accumulator_root) & mask(*bits);
                 let old = self.read(destination);
                 after.flags = self.subtract(accumulator, old, false, *bits);
                 if accumulator == old {
@@ -399,9 +404,9 @@ impl Machine {
                     let rax = if *bits == 32 {
                         old
                     } else {
-                        (self.register("rax") & !mask(*bits)) | old
+                        (self.register(accumulator_root) & !mask(*bits)) | old
                     };
-                    after.registers.insert("rax".to_owned(), rax);
+                    after.registers.insert(accumulator_root.to_owned(), rax);
                     if matches!(destination, Location::Memory { .. }) {
                         self.write(after, destination, old, false);
                     }
@@ -430,22 +435,38 @@ impl Machine {
                 op,
                 element_bits,
                 repeat,
-            } => self.string(after, *op, *element_bits, *repeat),
+                address_bits,
+            } => self.string(after, *op, *element_bits, *repeat, *address_bits),
             other => panic!("effect is not evaluated: {other:?}"),
         }
     }
 
-    fn string(&self, after: &mut Machine, op: X86StringOp, bits: u16, repeat: X86Repeat) {
+    fn string(
+        &self,
+        after: &mut Machine,
+        op: X86StringOp,
+        bits: u16,
+        repeat: X86Repeat,
+        address_bits: u8,
+    ) {
+        let root = |name: &str| {
+            super::x86_implicit_root(address_bits, name).expect("string address width")
+        };
+        let address_mask = if address_bits == 32 {
+            u64::from(u32::MAX)
+        } else {
+            u64::MAX
+        };
         let bytes = u64::from(bits / 8);
         let step = if self.flags.df.expect("defined DF") {
             bytes.wrapping_neg()
         } else {
             bytes
         };
-        let mut rsi = self.register("rsi");
-        let mut rdi = self.register("rdi");
-        let mut rcx = self.register("rcx");
-        let accumulator = self.register("rax") & mask(bits);
+        let mut rsi = self.register(root("rsi")) & address_mask;
+        let mut rdi = self.register(root("rdi")) & address_mask;
+        let mut rcx = self.register(root("rcx")) & address_mask;
+        let accumulator = self.register(root("rax")) & mask(bits);
         loop {
             if repeat != X86Repeat::None && rcx == 0 {
                 break;
@@ -462,9 +483,9 @@ impl Machine {
                     let rax = if bits == 32 {
                         element
                     } else {
-                        (after.register("rax") & !mask(bits)) | element
+                        (after.register(root("rax")) & !mask(bits)) | element
                     };
-                    after.registers.insert("rax".to_owned(), rax);
+                    after.registers.insert(root("rax").to_owned(), rax);
                 }
                 X86StringOp::Compare => {
                     let flags =
@@ -476,15 +497,15 @@ impl Machine {
                 }
             }
             if op.reads_source_index() {
-                rsi = rsi.wrapping_add(step);
+                rsi = rsi.wrapping_add(step) & address_mask;
             }
             if op.reads_destination_index() {
-                rdi = rdi.wrapping_add(step);
+                rdi = rdi.wrapping_add(step) & address_mask;
             }
             if repeat == X86Repeat::None {
                 break;
             }
-            rcx = rcx.wrapping_sub(1);
+            rcx = rcx.wrapping_sub(1) & address_mask;
             let zero = after.flags.zf;
             if (repeat == X86Repeat::WhileEqual && zero == Some(false))
                 || (repeat == X86Repeat::WhileNotEqual && zero == Some(true))
@@ -493,13 +514,13 @@ impl Machine {
             }
         }
         if op.reads_source_index() {
-            after.registers.insert("rsi".to_owned(), rsi);
+            after.registers.insert(root("rsi").to_owned(), rsi);
         }
         if op.reads_destination_index() {
-            after.registers.insert("rdi".to_owned(), rdi);
+            after.registers.insert(root("rdi").to_owned(), rdi);
         }
         if repeat != X86Repeat::None {
-            after.registers.insert("rcx".to_owned(), rcx);
+            after.registers.insert(root("rcx").to_owned(), rcx);
         }
     }
 

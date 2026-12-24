@@ -915,7 +915,9 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 };
                 self.pending.push(Pending::Flags(flags));
             }
-            Effect::X86LoadAh => {
+            Effect::X86LoadAh { address_bits } => {
+                let accumulator = crate::ir::x86_implicit_root(*address_bits, "rax")
+                    .ok_or_else(|| Stop::Unmodeled("lahf address width".to_owned()))?;
                 let flags = self.machine.flags;
                 let bit = |flag: Option<bool>, name: &str, position: u32| {
                     defined(flag, name).map(|flag| u128::from(flag) << position)
@@ -927,7 +929,7 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                     | 2
                     | bit(flags.cf, "CF", 0)?;
                 self.pending.push(Pending::Register {
-                    root: RegisterName::new("rax"),
+                    root: RegisterName::new(accumulator),
                     low: 8,
                     bits: 8,
                     value: ah,
@@ -938,12 +940,14 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 divisor,
                 bits,
                 signed: is_signed,
-            } => self.divide(divisor, *bits, *is_signed)?,
+                address_bits,
+            } => self.divide(divisor, *bits, *is_signed, *address_bits)?,
             Effect::X86WideMultiply {
                 multiplier,
                 bits,
                 signed: is_signed,
-            } => self.wide_multiply(multiplier, *bits, *is_signed)?,
+                address_bits,
+            } => self.wide_multiply(multiplier, *bits, *is_signed, *address_bits)?,
             Effect::X86BitTest {
                 target,
                 index,
@@ -1119,8 +1123,13 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 destination,
                 source,
                 bits,
+                address_bits,
             } => {
-                let accumulator = self.machine.register("rax") & mask(*bits);
+                let accumulator_root = crate::ir::x86_implicit_root(*address_bits, "rax")
+                    .ok_or_else(|| {
+                        Stop::Unmodeled("compare exchange accumulator width".to_owned())
+                    })?;
+                let accumulator = self.machine.register(accumulator_root) & mask(*bits);
                 let old = self.read(destination)?;
                 let flags = self.subtract(accumulator, old, false, *bits);
                 self.pending.push(Pending::Flags(flags));
@@ -1131,9 +1140,9 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                     let rax = if *bits == 32 {
                         old
                     } else {
-                        (self.machine.register("rax") & !mask(*bits)) | old
+                        (self.machine.register(accumulator_root) & !mask(*bits)) | old
                     };
-                    self.write_root("rax", rax);
+                    self.write_root(accumulator_root, rax);
                     if matches!(destination, Location::Memory { .. }) {
                         self.write_location(destination, old, false)?;
                     }
@@ -1164,8 +1173,19 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 op,
                 element_bits,
                 repeat,
-            } => self.string(*op, *element_bits, *repeat)?,
-            Effect::X86System { op } => {
+                address_bits,
+            } => self.string(*op, *element_bits, *repeat, *address_bits)?,
+            Effect::X86PackedStringCompare { .. } => {
+                return Err(Stop::Unmodeled(
+                    "the packed string compare result does not exist in the emulator".to_owned(),
+                ));
+            }
+            Effect::X86FlagsTransfer { .. } => {
+                return Err(Stop::Unmodeled(
+                    "the flags word's system bits do not exist in the emulator".to_owned(),
+                ));
+            }
+            Effect::X86System { op, .. } => {
                 return Err(match op {
                     X86SystemOp::Syscall
                     | X86SystemOp::LinuxSystemCall
@@ -1173,10 +1193,13 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                     X86SystemOp::Breakpoint
                     | X86SystemOp::UndefinedOpcode
                     | X86SystemOp::Halt
-                    | X86SystemOp::FastFail => Stop::Trap(format!("{op:?}")),
-                    X86SystemOp::Cpuid | X86SystemOp::Rdtsc => Stop::Unmodeled(format!(
-                        "{op:?}: the processor's identity and clock do not exist in the emulator"
-                    )),
+                    | X86SystemOp::FastFail
+                    | X86SystemOp::Interrupt { .. } => Stop::Trap(format!("{op:?}")),
+                    X86SystemOp::Cpuid | X86SystemOp::Rdtsc | X86SystemOp::Xgetbv => {
+                        Stop::Unmodeled(format!(
+                            "{op:?}: the processor's identity and clock do not exist in the emulator"
+                        ))
+                    }
                 });
             }
             Effect::X86Float {
@@ -1412,13 +1435,25 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         };
     }
 
-    fn divide(&mut self, divisor: &Value, bits: u16, is_signed: bool) -> Result<(), Stop> {
+    fn divide(
+        &mut self,
+        divisor: &Value,
+        bits: u16,
+        is_signed: bool,
+        address_bits: u8,
+    ) -> Result<(), Stop> {
+        let accumulator = crate::ir::x86_implicit_root(address_bits, "rax")
+            .ok_or_else(|| Stop::Unmodeled("divide address width".to_owned()))?;
+        let high_root = crate::ir::x86_implicit_root(address_bits, "rdx").unwrap();
+        if address_bits == 32 && bits == 64 {
+            return Err(Stop::Unmodeled("divide address width".to_owned()));
+        }
         let divisor = self.value(divisor)? & mask(bits);
         if divisor == 0 {
             return Err(Stop::Trap("divide error (#DE): zero divisor".to_owned()));
         }
-        let rax = self.machine.register("rax");
-        let rdx = self.machine.register("rdx");
+        let rax = self.machine.register(accumulator);
+        let rdx = self.machine.register(high_root);
         let dividend: u128 = if bits == 8 {
             rax & 0xffff
         } else if bits == 64 {
@@ -1484,7 +1519,7 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         match bits {
             8 => {
                 self.pending.push(Pending::Register {
-                    root: RegisterName::new("rax"),
+                    root: RegisterName::new(accumulator),
                     low: 0,
                     bits: 16,
                     value: quotient | (remainder << 8),
@@ -1492,8 +1527,8 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 });
             }
             _ => {
-                let zero_upper = bits == 32;
-                for (root, value) in [("rax", quotient), ("rdx", remainder)] {
+                let zero_upper = bits == 32 && address_bits == 64;
+                for (root, value) in [(accumulator, quotient), (high_root, remainder)] {
                     self.pending.push(Pending::Register {
                         root: RegisterName::new(root),
                         low: 0,
@@ -1516,9 +1551,16 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         multiplier: &Value,
         bits: u16,
         is_signed: bool,
+        address_bits: u8,
     ) -> Result<(), Stop> {
+        let accumulator_root = crate::ir::x86_implicit_root(address_bits, "rax")
+            .ok_or_else(|| Stop::Unmodeled("multiply address width".to_owned()))?;
+        let high_root = crate::ir::x86_implicit_root(address_bits, "rdx").unwrap();
+        if address_bits == 32 && bits == 64 {
+            return Err(Stop::Unmodeled("multiply address width".to_owned()));
+        }
         let source = self.value(multiplier)? & mask(bits);
-        let accumulator = self.machine.register("rax") & mask(bits);
+        let accumulator = self.machine.register(accumulator_root) & mask(bits);
         let (low, high, overflow) = if is_signed {
             let product = signed(accumulator, bits) * signed(source, bits);
             let low = product as u128 & mask(bits);
@@ -1531,15 +1573,15 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         };
         match bits {
             8 => self.pending.push(Pending::Register {
-                root: RegisterName::new("rax"),
+                root: RegisterName::new(accumulator_root),
                 low: 0,
                 bits: 16,
                 value: low | (high << 8),
                 zero_upper: false,
             }),
             _ => {
-                let zero_upper = bits == 32;
-                for (root, value) in [("rax", low), ("rdx", high)] {
+                let zero_upper = bits == 32 && address_bits == 64;
+                for (root, value) in [(accumulator_root, low), (high_root, high)] {
                     self.pending.push(Pending::Register {
                         root: RegisterName::new(root),
                         low: 0,
@@ -1559,7 +1601,25 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         Ok(())
     }
 
-    fn string(&mut self, op: X86StringOp, bits: u16, repeat: X86Repeat) -> Result<(), Stop> {
+    fn string(
+        &mut self,
+        op: X86StringOp,
+        bits: u16,
+        repeat: X86Repeat,
+        address_bits: u8,
+    ) -> Result<(), Stop> {
+        let root = |name: &str| {
+            crate::ir::x86_implicit_root(address_bits, name)
+                .ok_or_else(|| Stop::Unmodeled("string address width".to_owned()))
+        };
+        if address_bits == 32 && bits == 64 {
+            return Err(Stop::Unmodeled("string address width".to_owned()));
+        }
+        let address_mask = if address_bits == 32 {
+            u64::from(u32::MAX)
+        } else {
+            u64::MAX
+        };
         if !self.pending.is_empty() {
             return Err(Stop::Unmodeled(
                 "a string instruction with other effects".to_owned(),
@@ -1571,12 +1631,12 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         } else {
             bytes
         };
-        let mut rsi = self.machine.register("rsi") as u64;
-        let mut rdi = self.machine.register("rdi") as u64;
-        let mut rcx = self.machine.register("rcx") as u64;
-        let accumulator = self.machine.register("rax") & mask(bits);
+        let mut rsi = self.machine.register(root("rsi")?) as u64 & address_mask;
+        let mut rdi = self.machine.register(root("rdi")?) as u64 & address_mask;
+        let mut rcx = self.machine.register(root("rcx")?) as u64 & address_mask;
+        let accumulator = self.machine.register(root("rax")?) & mask(bits);
         let mut flags = self.machine.flags;
-        let mut rax = self.machine.register("rax");
+        let mut rax = self.machine.register(root("rax")?);
         let mut iterations = 0u64;
         loop {
             if repeat != X86Repeat::None && rcx == 0 {
@@ -1613,15 +1673,15 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
                 }
             }
             if op.reads_source_index() {
-                rsi = rsi.wrapping_add(step);
+                rsi = rsi.wrapping_add(step) & address_mask;
             }
             if op.reads_destination_index() {
-                rdi = rdi.wrapping_add(step);
+                rdi = rdi.wrapping_add(step) & address_mask;
             }
             if repeat == X86Repeat::None {
                 break;
             }
-            rcx = rcx.wrapping_sub(1);
+            rcx = rcx.wrapping_sub(1) & address_mask;
             if (repeat == X86Repeat::WhileEqual && flags.zf == Some(false))
                 || (repeat == X86Repeat::WhileNotEqual && flags.zf == Some(true))
             {
@@ -1630,16 +1690,16 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         }
         self.extra = iterations.saturating_sub(1);
         if op.reads_source_index() {
-            self.write_root("rsi", u128::from(rsi));
+            self.write_root(root("rsi")?, u128::from(rsi));
         }
         if op.reads_destination_index() {
-            self.write_root("rdi", u128::from(rdi));
+            self.write_root(root("rdi")?, u128::from(rdi));
         }
         if repeat != X86Repeat::None {
-            self.write_root("rcx", u128::from(rcx));
+            self.write_root(root("rcx")?, u128::from(rcx));
         }
         if op == X86StringOp::Load {
-            self.write_root("rax", rax);
+            self.write_root(root("rax")?, rax);
         }
         if op.compares() {
             self.pending.push(Pending::Flags(flags));
@@ -1857,8 +1917,18 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
         }
         let source = self.value(source)?;
         if op.is_packed() {
-            // The whole register is replaced; its earlier value is not read.
-            self.write_root(&register.root, x86_packed_convert(op, bits, source));
+            // The whole register is replaced. A packed conversion and
+            // SQRTPS/SQRTPD read the source alone; the two-operand
+            // arithmetic forms read the register as the left operand.
+            let result = if op.reads_destination() {
+                let left = self.machine.register_of(&register.root);
+                x86_packed_arithmetic(op, bits, left, source)
+            } else if op == X86FloatOp::PackedSquareRoot {
+                x86_packed_arithmetic(op, bits, 0, source)
+            } else {
+                x86_packed_convert(op, bits, source)
+            };
+            self.write_root(&register.root, result);
             return Ok(());
         }
         let left = self.machine.register_of(&register.root);
@@ -1943,12 +2013,42 @@ impl<'m, 'r, 'a> Exec<'m, 'r, 'a> {
             X86FloatOp::Narrow => {
                 Some(u128::from((f64::from_bits(source as u64) as f32).to_bits()))
             }
-            // Evaluated above: a packed conversion replaces the register.
+            // CMPSS/CMPSD (IR schema 66): the low lane becomes the
+            // compare mask, the other lanes are kept by the merge below.
+            X86FloatOp::CompareEqualMask
+            | X86FloatOp::CompareLessThanMask
+            | X86FloatOp::CompareLessOrEqualMask
+            | X86FloatOp::CompareUnorderedMask
+            | X86FloatOp::CompareNotEqualMask
+            | X86FloatOp::CompareNotLessThanMask
+            | X86FloatOp::CompareNotLessOrEqualMask
+            | X86FloatOp::CompareOrderedMask => Some(compare_mask(
+                op.compare_predicate().unwrap_or(0),
+                float(left, bits).value(),
+                float(source, bits).value(),
+                bits,
+            )),
+            // Evaluated above: a packed operation replaces the register.
             X86FloatOp::PackedFromSigned
             | X86FloatOp::PackedWiden
             | X86FloatOp::PackedNarrow
             | X86FloatOp::PackedToSigned
-            | X86FloatOp::PackedToSignedTruncate => None,
+            | X86FloatOp::PackedToSignedTruncate
+            | X86FloatOp::PackedAdd
+            | X86FloatOp::PackedSubtract
+            | X86FloatOp::PackedMultiply
+            | X86FloatOp::PackedDivide
+            | X86FloatOp::PackedMinimum
+            | X86FloatOp::PackedMaximum
+            | X86FloatOp::PackedSquareRoot
+            | X86FloatOp::PackedCompareEqual
+            | X86FloatOp::PackedCompareLessThan
+            | X86FloatOp::PackedCompareLessOrEqual
+            | X86FloatOp::PackedCompareUnordered
+            | X86FloatOp::PackedCompareNotEqual
+            | X86FloatOp::PackedCompareNotLessThan
+            | X86FloatOp::PackedCompareNotLessOrEqual
+            | X86FloatOp::PackedCompareOrdered => None,
         };
         if let Some(result) = result {
             let merged = (left & !mask(bits)) | (result & mask(bits));
@@ -2268,6 +2368,78 @@ impl Float {
     }
 }
 
+/// The CMPPS/PD/SS/SD lane mask (IR schema 66) for an imm8 predicate
+/// in the Intel SDM order EQ, LT, LE, UNORD, NEQ, NLT, NLE, ORD: all
+/// ones where the predicate holds for `a` against `b`, all zeroes
+/// elsewhere. The ordered predicates are false and their negations
+/// true when either operand is a NaN, which the comparisons below
+/// give directly.
+fn compare_mask(predicate: u8, a: f64, b: f64, bits: u16) -> u128 {
+    let holds = match predicate {
+        0 => a == b,
+        1 => a < b,
+        2 => a <= b,
+        3 => a.is_nan() || b.is_nan(),
+        4 => a != b,
+        // The negated forms hold for a NaN, where partial_cmp is None.
+        5 => a.partial_cmp(&b) != Some(std::cmp::Ordering::Less),
+        6 => !matches!(
+            a.partial_cmp(&b),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ),
+        _ => !a.is_nan() && !b.is_nan(),
+    };
+    if holds { mask(bits) } else { 0 }
+}
+
+/// The 128-bit result of a packed floating-point arithmetic operation
+/// (IR schema 64) under the default MXCSR, lane by lane as the scalar
+/// forms evaluate: MINPS/MAXPS and MINPD/MAXPD give the source lane when
+/// either operand is a NaN or both are zeros. `left` is the register's
+/// earlier value, unread by `PackedSquareRoot`. Any other operation
+/// gives zero.
+pub(crate) fn x86_packed_arithmetic(op: X86FloatOp, bits: u16, left: u128, source: u128) -> u128 {
+    if !matches!(bits, 32 | 64) {
+        return 0;
+    }
+    let lanes = 128 / u32::from(bits);
+    (0..lanes).fold(0, |result, lane| {
+        let shift = lane * u32::from(bits);
+        let a = Float::new(left >> shift, bits);
+        let b = Float::new(source >> shift, bits);
+        let value = match op {
+            X86FloatOp::PackedAdd => a.op(b, |x, y| x + y),
+            X86FloatOp::PackedSubtract => a.op(b, |x, y| x - y),
+            X86FloatOp::PackedMultiply => a.op(b, |x, y| x * y),
+            X86FloatOp::PackedDivide => a.op(b, |x, y| x / y),
+            X86FloatOp::PackedMinimum => {
+                if a.value() < b.value() {
+                    a.bits
+                } else {
+                    b.bits
+                }
+            }
+            X86FloatOp::PackedMaximum => {
+                if a.value() > b.value() {
+                    a.bits
+                } else {
+                    b.bits
+                }
+            }
+            X86FloatOp::PackedSquareRoot => b.unary(f64::sqrt),
+            // CMPPS/CMPPD (IR schema 66): the lane mask.
+            _ if op.is_compare_mask() => compare_mask(
+                op.compare_predicate().unwrap_or(0),
+                a.value(),
+                b.value(),
+                bits,
+            ),
+            _ => 0,
+        };
+        result | (value << shift)
+    })
+}
+
 /// The 128-bit result of an SSE2 packed conversion
 /// ([`X86FloatOp::is_packed`]) of `source` under the default MXCSR: round
 /// to nearest even, exceptions masked. Lanes are numbered from the least
@@ -2573,8 +2745,99 @@ fn packed(op: PackedBinaryOp, left: u128, right: u128, bits: u16, lane: u16) -> 
         }
         return Ok(out);
     }
+    // The forms whose result lanes are not the input lanes (IR schema 66).
+    match op {
+        PackedBinaryOp::PackSignedSaturate | PackedBinaryOp::PackUnsignedSaturate => {
+            if !matches!(lane, 16 | 32) {
+                return Err(Stop::Unmodeled("packed pack lane width".to_owned()));
+            }
+            let out_lane = lane / 2;
+            let (low, high) = if op == PackedBinaryOp::PackSignedSaturate {
+                (-(1i128 << (out_lane - 1)), (1i128 << (out_lane - 1)) - 1)
+            } else {
+                (0, (1i128 << out_lane) - 1)
+            };
+            for (half, source) in [left, right].into_iter().enumerate() {
+                for index in 0..lanes {
+                    let value = signed(get(source, index), lane).clamp(low, high) as u128;
+                    let at = (half as u16 * lanes + index) * out_lane;
+                    out |= (value & mask(out_lane)) << at;
+                }
+            }
+            return Ok(out);
+        }
+        PackedBinaryOp::MultiplyAddWords => {
+            if lane != 16 {
+                return Err(Stop::Unmodeled("packed multiply-add lane width".to_owned()));
+            }
+            for index in 0..lanes / 2 {
+                let product = |at: u16| signed(get(left, at), 16) * signed(get(right, at), 16);
+                let sum = product(2 * index) + product(2 * index + 1);
+                out |= (sum as u128 & mask(32)) << (index * 32);
+            }
+            return Ok(out);
+        }
+        PackedBinaryOp::SumAbsoluteDifferences => {
+            if lane != 8 {
+                return Err(Stop::Unmodeled("packed sad lane width".to_owned()));
+            }
+            for half in 0..bits / 64 {
+                let mut sum = 0u128;
+                for index in 0..8 {
+                    let at = half * 8 + index;
+                    sum += get(left, at).abs_diff(get(right, at));
+                }
+                out |= sum << (half * 64);
+            }
+            return Ok(out);
+        }
+        PackedBinaryOp::ShuffleBytes => {
+            if lane != 8 {
+                return Err(Stop::Unmodeled("packed shuffle lane width".to_owned()));
+            }
+            for index in 0..lanes {
+                let select = get(right, index);
+                let value = if select & 0x80 != 0 {
+                    0
+                } else {
+                    get(left, (select & u128::from(lanes - 1)) as u16)
+                };
+                out |= value << (index * 8);
+            }
+            return Ok(out);
+        }
+        PackedBinaryOp::ShiftLeftByCount
+        | PackedBinaryOp::ShiftRightByCount
+        | PackedBinaryOp::ShiftArithmeticRightByCount => {
+            let count = right & mask(64);
+            for index in 0..lanes {
+                let a = get(left, index);
+                let value = match op {
+                    PackedBinaryOp::ShiftLeftByCount => {
+                        if count >= u128::from(lane) {
+                            0
+                        } else {
+                            a << count
+                        }
+                    }
+                    PackedBinaryOp::ShiftRightByCount => {
+                        if count >= u128::from(lane) {
+                            0
+                        } else {
+                            a >> count
+                        }
+                    }
+                    _ => (signed(a, lane) >> count.min(u128::from(lane - 1)) as u32) as u128,
+                };
+                out |= (value & mask(lane)) << (index * lane);
+            }
+            return Ok(out);
+        }
+        _ => {}
+    }
     for index in 0..lanes {
         let (a, b) = (get(left, index), get(right, index));
+        let (sa, sb) = (signed(a, lane), signed(b, lane));
         let value = match op {
             PackedBinaryOp::Add => a.wrapping_add(b),
             PackedBinaryOp::Subtract => a.wrapping_sub(b),
@@ -2588,13 +2851,44 @@ fn packed(op: PackedBinaryOp, left: u128, right: u128, bits: u16, lane: u16) -> 
                     0
                 }
             }
-            PackedBinaryOp::AddPairs => unreachable!("handled above"),
+            PackedBinaryOp::CompareGreaterSigned => {
+                if sa > sb {
+                    mask(lane)
+                } else {
+                    0
+                }
+            }
+            PackedBinaryOp::MaximumSigned => sa.max(sb) as u128,
+            PackedBinaryOp::MinimumSigned => sa.min(sb) as u128,
+            PackedBinaryOp::MaximumUnsigned => a.max(b),
+            PackedBinaryOp::MinimumUnsigned => a.min(b),
+            PackedBinaryOp::SignedSaturatingAdd | PackedBinaryOp::SignedSaturatingSubtract => {
+                let result = if op == PackedBinaryOp::SignedSaturatingAdd {
+                    sa + sb
+                } else {
+                    sa - sb
+                };
+                result.clamp(-(1i128 << (lane - 1)), (1i128 << (lane - 1)) - 1) as u128
+            }
+            PackedBinaryOp::MultiplyHighSigned => ((sa * sb) >> lane) as u128,
+            PackedBinaryOp::MultiplyHighUnsigned => (a * b) >> lane,
+            PackedBinaryOp::AverageUnsigned => (a + b + 1) >> 1,
+            PackedBinaryOp::AddPairs
+            | PackedBinaryOp::PackSignedSaturate
+            | PackedBinaryOp::PackUnsignedSaturate
+            | PackedBinaryOp::MultiplyAddWords
+            | PackedBinaryOp::SumAbsoluteDifferences
+            | PackedBinaryOp::ShuffleBytes
+            | PackedBinaryOp::ShiftLeftByCount
+            | PackedBinaryOp::ShiftRightByCount
+            | PackedBinaryOp::ShiftArithmeticRightByCount => {
+                unreachable!("handled above")
+            }
         } & mask(lane);
         out |= value << (index * lane);
     }
     Ok(out)
 }
-
 fn value_name(value: &Value) -> &'static str {
     match value {
         Value::Read { .. } => "read",
@@ -2629,3 +2923,181 @@ fn effect_name(effect: &Effect) -> String {
 
 #[cfg(test)]
 mod width_tests;
+
+#[cfg(test)]
+mod packed_remainder_tests {
+    use super::*;
+
+    fn assemble(lanes: &[u128], bits: u32) -> u128 {
+        lanes
+            .iter()
+            .enumerate()
+            .fold(0, |acc, (i, lane)| acc | (lane << (i as u32 * bits)))
+    }
+
+    fn run(op: PackedBinaryOp, left: u128, right: u128, lane: u16) -> u128 {
+        packed(op, left, right, 128, lane).expect("modeled packed operation")
+    }
+
+    /// The schema 66 packed integer operations, lane by lane from the
+    /// Intel SDM operation pseudocode.
+    #[test]
+    fn packed_remainder_operations_follow_the_lane_rules() {
+        use PackedBinaryOp::*;
+        // pcmpgtb: signed byte lanes.
+        let left = assemble(&[1, 0x80, 0x7f, 0xff], 8);
+        let right = assemble(&[0, 0x7f, 0x80, 0xff], 8);
+        assert_eq!(
+            run(CompareGreaterSigned, left, right, 8) & 0xffff_ffff,
+            assemble(&[0xff, 0, 0xff, 0], 8)
+        );
+        // pmaxsw/pminub: signed words, unsigned bytes.
+        let left = assemble(&[0x8000, 5, 0xffff, 0x7fff], 16);
+        let right = assemble(&[0x7fff, 6, 0, 0x8000], 16);
+        assert_eq!(
+            run(MaximumSigned, left, right, 16) & 0xffff_ffff_ffff_ffff,
+            assemble(&[0x7fff, 6, 0, 0x7fff], 16)
+        );
+        assert_eq!(
+            run(MinimumUnsigned, 0xff00, 0x00ff, 8) & 0xffff,
+            assemble(&[0, 0], 8)
+        );
+        // paddsb/psubusb saturate at the lane ends.
+        assert_eq!(
+            run(SignedSaturatingAdd, 0x7f80, 0x7fff, 8) & 0xffff,
+            assemble(&[0xff, 0x7f], 8)
+        );
+        assert_eq!(
+            run(UnsignedSaturatingSubtract, 0x0005, 0x0500, 8) & 0xffff,
+            assemble(&[5, 0], 8)
+        );
+        // pmulhw/pmullw halves: (-2 * 3) >> 16 = -1, (0x4000*0x4000)>>16.
+        let left = assemble(&[0xfffe, 0x4000], 16);
+        let right = assemble(&[3, 0x4000], 16);
+        assert_eq!(
+            run(MultiplyHighSigned, left, right, 16) & 0xffff_ffff,
+            assemble(&[0xffff, 0x1000], 16)
+        );
+        assert_eq!(
+            run(MultiplyHighUnsigned, 0xffff, 0xffff, 16) & 0xffff,
+            0xfffe
+        );
+        // pavgb rounds: (1 + 2 + 1) >> 1 = 2, (255 + 255 + 1) >> 1 = 255.
+        assert_eq!(
+            run(
+                AverageUnsigned,
+                assemble(&[1, 255], 8),
+                assemble(&[2, 255], 8),
+                8
+            ) & 0xffff,
+            assemble(&[2, 255], 8)
+        );
+        // packsswb/packuswb: left words saturate into the low bytes,
+        // right words into the high bytes.
+        let words = |values: &[i32]| {
+            assemble(
+                &values
+                    .iter()
+                    .map(|v| u128::from(*v as u16))
+                    .collect::<Vec<_>>(),
+                16,
+            )
+        };
+        let left = words(&[100, -100, 1000, -1000, 127, -128, 128, -129]);
+        let right = words(&[0, 1, -1, 255, -255, 32767, -32768, 42]);
+        assert_eq!(
+            run(PackSignedSaturate, left, right, 16),
+            assemble(
+                &[
+                    0x64, 0x9c, 0x7f, 0x80, 0x7f, 0x80, 0x7f, 0x80, 0x00, 0x01, 0xff, 0x7f, 0x80,
+                    0x7f, 0x80, 0x2a
+                ],
+                8
+            )
+        );
+        assert_eq!(
+            run(PackUnsignedSaturate, left, right, 16),
+            assemble(
+                &[
+                    0x64, 0x00, 0xff, 0x00, 0x7f, 0x00, 0x80, 0x00, 0x00, 0x01, 0x00, 0xff, 0x00,
+                    0xff, 0x00, 0x2a
+                ],
+                8
+            )
+        );
+        // pmaddwd: 1*10 + 2*20 = 50, (-1)*3 + 4*(-5) = -23.
+        let left = words(&[1, 2, -1, 4, 0, 0, 0, 0]);
+        let right = words(&[10, 20, 3, -5, 0, 0, 0, 0]);
+        assert_eq!(
+            run(MultiplyAddWords, left, right, 16) & 0xffff_ffff_ffff_ffff,
+            assemble(&[50, u128::from(-23i32 as u32)], 32)
+        );
+        // psadbw: each half sums its byte differences into the low word.
+        let left = assemble(&[10, 0, 255, 1, 2, 3, 4, 5], 8);
+        let right = assemble(&[0, 10, 0, 1, 2, 3, 4, 5], 8);
+        assert_eq!(run(SumAbsoluteDifferences, left, right, 8) & 0xffff, 275);
+        // pshufb: index high bit zeroes, low nibble selects.
+        let left = assemble(&(0..16).collect::<Vec<_>>(), 8);
+        let right = assemble(&[15, 0x80, 3, 0x8f], 8);
+        assert_eq!(
+            run(ShuffleBytes, left, right, 8) & 0xffff_ffff,
+            assemble(&[15, 0, 3, 0], 8)
+        );
+        // Register-count shifts: a count past the lane width clears a
+        // logical shift and sign-fills an arithmetic one; only the low
+        // quadword of the count source counts.
+        let left = assemble(&[0x8001, 0x00ff], 16);
+        assert_eq!(run(ShiftLeftByCount, left, 16, 16) & 0xffff_ffff, 0);
+        assert_eq!(
+            run(ShiftArithmeticRightByCount, left, 99, 16) & 0xffff_ffff,
+            assemble(&[0xffff, 0], 16)
+        );
+        assert_eq!(
+            run(ShiftRightByCount, left, (1u128 << 64) | 4, 16) & 0xffff_ffff,
+            assemble(&[0x0800, 0x000f], 16)
+        );
+    }
+
+    /// CMPPS/PD predicates, including the NaN rules: ordered forms are
+    /// false with a NaN, their negations true.
+    #[test]
+    fn compare_masks_follow_the_predicate_table() {
+        let nan = f64::NAN;
+        // (predicate, a, b, holds)
+        for (predicate, a, b, holds) in [
+            (0, 1.0, 1.0, true),
+            (0, nan, nan, false),
+            (1, 1.0, 2.0, true),
+            (1, nan, 2.0, false),
+            (2, 2.0, 2.0, true),
+            (3, nan, 2.0, true),
+            (3, 1.0, 2.0, false),
+            (4, nan, 2.0, true),
+            (4, 1.0, 1.0, false),
+            (5, nan, 2.0, true),
+            (5, 1.0, 2.0, false),
+            (6, nan, 2.0, true),
+            (6, 3.0, 2.0, true),
+            (7, 1.0, 2.0, true),
+            (7, nan, 2.0, false),
+        ] {
+            assert_eq!(
+                compare_mask(predicate, a, b, 32),
+                if holds { 0xffff_ffff } else { 0 },
+                "predicate {predicate} {a} {b}"
+            );
+        }
+        // Packed: cmpltps over four lanes, one of them a NaN.
+        let lane = |value: f32| u128::from(value.to_bits());
+        let left = lane(1.0) | (lane(3.0) << 32) | (lane(f32::NAN) << 64) | (lane(2.0) << 96);
+        let right = lane(2.0) | (lane(2.0) << 32) | (lane(1.0) << 64) | (lane(2.0) << 96);
+        assert_eq!(
+            x86_packed_arithmetic(X86FloatOp::PackedCompareLessThan, 32, left, right),
+            0x0000_0000_0000_0000_0000_0000_ffff_ffff
+        );
+        assert_eq!(
+            x86_packed_arithmetic(X86FloatOp::PackedCompareNotLessThan, 32, left, right),
+            0xffff_ffff_ffff_ffff_ffff_ffff_0000_0000
+        );
+    }
+}

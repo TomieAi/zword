@@ -594,6 +594,11 @@ fn source_digest_before_structure(profile: super::profile::ProfileId) -> &'stati
         super::profile::PE_I386_IMPORT_THUNKS_PROFILE
             | super::profile::I386_SSE_SCALAR_PROFILE
             | super::profile::I386_X87_PROFILE
+            | super::profile::I386_SSE_PACKED_PROFILE
+            | super::profile::I386_WIDE_STRING_PROFILE
+            | super::profile::I386_PACKED_REMAINDER_PROFILE
+            | super::profile::I386_INTEGER_REMAINDER_PROFILE
+            | super::profile::I386_EXTENSION_REMAINDER_PROFILE
     ) {
         return pe32_thunk_digest(digest);
     }
@@ -617,7 +622,7 @@ fn source_digest_before_structure(profile: super::profile::ProfileId) -> &'stati
     derived
 }
 
-/// Rows 84, 86 and 87 also name the PE32 i386 import thunks a direct call reaches
+/// Rows 84, 86, 87, 88, 89 and 90 also name the PE32 i386 import thunks a direct call reaches
 /// (`CalleeSource::pe32_import_thunk`).
 fn pe32_thunk_digest(digest: &'static str) -> &'static str {
     static DIGESTS: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
@@ -868,6 +873,11 @@ pub struct CalleeNames {
     /// The image's log-format string sections (Mach-O `__oslogstring`),
     /// for the readable-structure layer's literals only.
     log_strings: StringSections,
+    /// The bytes of a PE32 image's writable non-executable sections,
+    /// for `LiteralSource::writable_string_window`: strings a linker
+    /// merged into writable data (no `.rdata`) print as literals from
+    /// IR schema 65, as IDA's constant-string pseudocode shows them.
+    writable_strings: StringSections,
     /// Data objects symbol tables name, by address.
     data: InputMap<u64, Box<str>>,
     /// The addresses of `data` (and the slots of `data_slots`) whose
@@ -1290,6 +1300,10 @@ pub struct StringSections {
 const STRING_WINDOW_BYTES: usize = 2 * MAX_LITERAL_CHARS + 4;
 
 impl StringSections {
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.captured.is_empty()
+    }
+
     fn block(&self, address: u64) -> Option<(usize, &[u8])> {
         let position = self
             .blocks
@@ -3228,7 +3242,7 @@ impl CalleeNames {
                         .and_then(|owned| owned.capture_reader(snapshot)),
                     CalleeTables::Compact(_) => None,
                 };
-                builder.string_sections(tables, capture, false)
+                builder.string_sections(tables, capture, false, false)
             }
             _ => StringSections::default(),
         };
@@ -3236,7 +3250,28 @@ impl CalleeNames {
         // readable-structure layer only.
         let log_strings = match tables {
             Some(tables) if image.info.format == "macho" && image.go_call_index().is_none() => {
-                builder.string_sections(tables, None, true)
+                builder.string_sections(tables, None, true, false)
+            }
+            _ => StringSections::default(),
+        };
+        // A PE32 image whose linker merged its strings into writable
+        // data has no read-only string section to read them from; an
+        // image with one keeps its writable data as addresses, as
+        // before.
+        let writable_strings = match tables {
+            Some(tables)
+                if image.info.format == "pe"
+                    && image.info.architecture == "i386"
+                    && strings.is_empty()
+                    && image.go_call_index().is_none() =>
+            {
+                let capture = match tables {
+                    CalleeTables::Stored(_, snapshot) => image
+                        .owned_snapshot()
+                        .and_then(|owned| owned.capture_reader(snapshot)),
+                    CalleeTables::Compact(_) => None,
+                };
+                builder.string_sections(tables, capture, false, true)
             }
             _ => StringSections::default(),
         };
@@ -3246,6 +3281,7 @@ impl CalleeNames {
         names.objc_classes = classes;
         names.strings = strings;
         names.log_strings = log_strings;
+        names.writable_strings = writable_strings;
         names.dyld = image.dyld_cache_view().cloned().map(DyldView);
         names.entry_signature = entry_signature(image);
         names.other_c_library = image.info.format == "elf"
@@ -4229,6 +4265,14 @@ impl super::literals::LiteralSource for CalleeNames {
         self.strings.window(address, max)
     }
 
+    fn writable_string_window(
+        &self,
+        address: u64,
+        max: usize,
+    ) -> Option<super::literals::StringWindow> {
+        self.writable_strings.window(address, max)
+    }
+
     fn layer_string_window(
         &self,
         address: u64,
@@ -5146,6 +5190,7 @@ impl Builder {
         tables: CalleeTables<'_>,
         capture: Option<CaptureReader>,
         log: bool,
+        writable: bool,
     ) -> StringSections {
         let mut source = match tables {
             CalleeTables::Stored(root, snapshot) => match nav_format::open_analysis(root, snapshot)
@@ -5162,6 +5207,12 @@ impl Builder {
         let wanted = |name: &str| match format.as_str() {
             "macho" if log => name == "__oslogstring",
             _ if log => false,
+            // Writable data of a PE32 image, whatever the section is
+            // called: a merged section may be unnamed. The caller
+            // limits this to i386, and `literals` reads it only from
+            // IR schema 65.
+            "pe" if writable => true,
+            _ if writable => false,
             // A relocatable object keeps its merged-string sections apart
             // (`.rodata.str1.1`, `.rodata.str1.8`), and its layout keeps
             // their names.
@@ -5194,7 +5245,7 @@ impl Builder {
             let Some(address) = section.address else {
                 continue;
             };
-            if !wanted(&section.name) || section.executable || section.writable {
+            if !wanted(&section.name) || section.executable || section.writable != writable {
                 continue;
             }
             if only_strings(&section.name) {
@@ -6740,6 +6791,7 @@ impl Builder {
             arm_evidence: Default::default(),
             strings: StringSections::default(),
             log_strings: StringSections::default(),
+            writable_strings: StringSections::default(),
             dyld: None,
             dyld_resolved: Mutex::default(),
             data: named(self.data, data_names),

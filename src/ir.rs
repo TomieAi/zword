@@ -62,15 +62,19 @@ pub(crate) use zword_core::schema::{
     ARM32_INDIRECT_IR_SCHEMA_VERSION, ARM32_IR_SCHEMA_VERSION, ARM32_PARALLEL_IR_SCHEMA_VERSION,
     ARM32_PC_STORE, ARM32_PROFILING_CLOBBER, ARM32_TRANSFERS_IR_SCHEMA_VERSION,
     ARM32_WIDE_IR_SCHEMA_VERSION, BITFIELD_IR_SCHEMA_VERSION, GO_CALL_IR_SCHEMA_VERSION,
-    I386_ABI_IR_SCHEMA_VERSION, I386_GO_CALL_IR_SCHEMA_VERSION, I386_INTEGER_IR_SCHEMA_VERSION,
-    I386_IR_SCHEMA_VERSION, I386_SEGMENT_IR_SCHEMA_VERSION, I386_SSE_SCALAR_IR_SCHEMA_VERSION,
-    I386_X87_IR_SCHEMA_VERSION, LEGACY_IR_SCHEMA_VERSION, MIPS_HI_LO_IR_SCHEMA_VERSION,
-    MIPS_I_IR_SCHEMA_VERSION, MIPS_O32_IR_SCHEMA_VERSION, NATIVE_COVERAGE_IR_SCHEMA_VERSION,
-    PACKED_INTEGER_IR_SCHEMA_VERSION, PE_IMPORT_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION,
-    PREVIOUS_IR_SCHEMA_VERSION, R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION,
-    R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION, R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION,
-    RETURN_IR_SCHEMA_VERSION, SPU_LOCAL_STORE_IR_SCHEMA_VERSION, THUMB_IT_IR_SCHEMA_VERSION,
-    VECTOR_IR_SCHEMA_VERSION, WIDE_INTEGER_IR_SCHEMA_VERSION, X86_CORE_IR_SCHEMA_VERSION,
+    I386_ABI_IR_SCHEMA_VERSION, I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION,
+    I386_GO_CALL_IR_SCHEMA_VERSION, I386_INTEGER_IR_SCHEMA_VERSION,
+    I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION, I386_IR_SCHEMA_VERSION,
+    I386_PACKED_REMAINDER_IR_SCHEMA_VERSION, I386_SEGMENT_IR_SCHEMA_VERSION,
+    I386_SSE_PACKED_IR_SCHEMA_VERSION, I386_SSE_SCALAR_IR_SCHEMA_VERSION,
+    I386_WIDE_STRING_IR_SCHEMA_VERSION, I386_X87_IR_SCHEMA_VERSION, LEGACY_IR_SCHEMA_VERSION,
+    MIPS_HI_LO_IR_SCHEMA_VERSION, MIPS_I_IR_SCHEMA_VERSION, MIPS_O32_IR_SCHEMA_VERSION,
+    NATIVE_COVERAGE_IR_SCHEMA_VERSION, PACKED_INTEGER_IR_SCHEMA_VERSION,
+    PE_IMPORT_IR_SCHEMA_VERSION, PPU_CONDITION_IR_SCHEMA_VERSION, PREVIOUS_IR_SCHEMA_VERSION,
+    R5900_CONDITIONAL_MOVE_IR_SCHEMA_VERSION, R5900_FLOAT_MEMORY_IR_SCHEMA_VERSION,
+    R5900_QUADWORD_MEMORY_IR_SCHEMA_VERSION, RETURN_IR_SCHEMA_VERSION,
+    SPU_LOCAL_STORE_IR_SCHEMA_VERSION, THUMB_IT_IR_SCHEMA_VERSION, VECTOR_IR_SCHEMA_VERSION,
+    WIDE_INTEGER_IR_SCHEMA_VERSION, X86_CORE_IR_SCHEMA_VERSION,
     X86_PACKED_CONVERT_IR_SCHEMA_VERSION, X86_VEX_EXTRACT_IR_SCHEMA_VERSION, X87_CONTROL,
     X87_STACK, X87_STATUS, supports_schema,
 };
@@ -1037,6 +1041,41 @@ impl RegisterSlice {
     }
 }
 
+/// The register root an x86 implicit-register effect names at the given
+/// address size: the 64-bit root (`rax`) or its 32-bit form (`eax`, IR
+/// schema 65). `None` for any other address size or root.
+pub(crate) fn x86_implicit_root(address_bits: u8, root: &str) -> Option<&'static str> {
+    Some(match (address_bits, root) {
+        (64, "rax") => "rax",
+        (64, "rcx") => "rcx",
+        (64, "rdx") => "rdx",
+        (64, "rbx") => "rbx",
+        (64, "rsp") => "rsp",
+        (64, "rsi") => "rsi",
+        (64, "rdi") => "rdi",
+        (32, "rax") => "eax",
+        (32, "rcx") => "ecx",
+        (32, "rdx") => "edx",
+        (32, "rbx") => "ebx",
+        (32, "rsp") => "esp",
+        (32, "rsi") => "esi",
+        (32, "rdi") => "edi",
+        _ => return None,
+    })
+}
+
+/// The default `address_bits` of the implicit-register x86 effects:
+/// 64-bit addressing, as every schema before 65 lifts.
+pub(crate) const fn x86_address_bits_64() -> u8 {
+    64
+}
+
+/// Whether `address_bits` is the default, so serialization omits it and
+/// sealed rows keep their bytes.
+pub(crate) fn x86_address_bits_is_64(address_bits: &u8) -> bool {
+    *address_bits == 64
+}
+
 pub(crate) fn register_root_bits(root: &str) -> u8 {
     if crate::power_ir::is_bit_root(root)
         || crate::sparc_ir::is_bit_root(root)
@@ -1048,7 +1087,13 @@ pub(crate) fn register_root_bits(root: &str) -> u8 {
     if crate::avr_ir::is_word_root(root) {
         return 16;
     }
-    if root.starts_with("xmm")
+    if matches!(
+        root,
+        "seg_es" | "seg_cs" | "seg_ss" | "seg_ds" | "seg_fs" | "seg_gs"
+    ) {
+        // A segment selector pseudo-register (IR schema 67).
+        16
+    } else if root.starts_with("xmm")
         || root.starts_with("r5900_r")
         || aarch64_vector_index(root).is_some()
     {
@@ -1432,6 +1477,61 @@ pub enum PackedBinaryOp {
     /// Add adjacent pairs modulo their lane width. The reduced left source
     /// supplies the low output half, and the reduced right source the high half.
     AddPairs,
+    /// PCMPGTB/W/D/Q (IR schema 66): fill each lane with ones where the
+    /// left lane, read signed, is greater than the right lane.
+    CompareGreaterSigned,
+    /// PMAXSB/SW/SD (IR schema 66): the greater of each pair of signed lanes.
+    MaximumSigned,
+    /// PMINSB/SW/SD (IR schema 66): the lesser of each pair of signed lanes.
+    MinimumSigned,
+    /// PMAXUB/UW/UD (IR schema 66): the greater of each pair of unsigned lanes.
+    MaximumUnsigned,
+    /// PMINUB/UW/UD (IR schema 66): the lesser of each pair of unsigned lanes.
+    MinimumUnsigned,
+    /// PADDSB/W (IR schema 66): signed lanes added, saturating to the
+    /// lane's signed range.
+    SignedSaturatingAdd,
+    /// PSUBSB/W (IR schema 66): signed lanes subtracted, saturating to
+    /// the lane's signed range.
+    SignedSaturatingSubtract,
+    /// PMULHW (IR schema 66): the high half of the signed product of
+    /// each pair of 16-bit lanes.
+    MultiplyHighSigned,
+    /// PMULHUW (IR schema 66): the high half of the unsigned product of
+    /// each pair of 16-bit lanes.
+    MultiplyHighUnsigned,
+    /// PAVGB/W (IR schema 66): each unsigned lane pair averaged with
+    /// rounding, `(left + right + 1) >> 1`.
+    AverageUnsigned,
+    /// PACKSSWB/DW (IR schema 66): the signed lanes of `lane_bits` of
+    /// the left source saturated to signed lanes of half the width in
+    /// the low half of the result, then the right source's lanes in the
+    /// high half.
+    PackSignedSaturate,
+    /// PACKUSWB/DW (IR schema 66): as `PackSignedSaturate`, saturating
+    /// to unsigned lanes of half the width.
+    PackUnsignedSaturate,
+    /// PMADDWD (IR schema 66): adjacent pairs of signed 16-bit lanes of
+    /// the two sources multiplied and added into signed 32-bit lanes.
+    MultiplyAddWords,
+    /// PSADBW (IR schema 66): in each 64-bit half, the sum of the
+    /// absolute differences of the eight unsigned byte lane pairs, in
+    /// the low 16 bits of the half; the rest of the half is zero.
+    SumAbsoluteDifferences,
+    /// PSHUFB (IR schema 66): result byte `i` is the left source's byte
+    /// `right[i] & 15`, or zero where `right[i]` has its high bit set.
+    ShuffleBytes,
+    /// PSLLW/D/Q by a count (IR schema 66): each lane of the left
+    /// source shifted left by the low 64 bits of the right source; a
+    /// count at or above the lane width clears the lane.
+    ShiftLeftByCount,
+    /// PSRLW/D/Q by a count (IR schema 66): as `ShiftLeftByCount`,
+    /// shifted right with zeroes filling.
+    ShiftRightByCount,
+    /// PSRAW/D by a count (IR schema 66): each lane shifted right by
+    /// the low 64 bits of the right source, the sign bit filling; a
+    /// count at or above the lane width fills the lane with its sign.
+    ShiftArithmeticRightByCount,
 }
 
 impl PackedBinaryOp {
@@ -1439,10 +1539,32 @@ impl PackedBinaryOp {
         let vector = matches!(bits, 64 | 128) && matches!(lane_bits, 8 | 16 | 32 | 64);
         match self {
             Self::UnsignedSaturatingAdd | Self::UnsignedSaturatingSubtract => {
-                bits == 32 && matches!(lane_bits, 8 | 16)
+                (bits == 32 || vector) && matches!(lane_bits, 8 | 16)
+            }
+            Self::SignedSaturatingAdd | Self::SignedSaturatingSubtract => {
+                vector && matches!(lane_bits, 8 | 16)
             }
             Self::Add if bits == 32 => lane_bits == 8,
-            Self::CompareEqual | Self::AddPairs => vector && lane_bits < bits,
+            Self::CompareEqual
+            | Self::AddPairs
+            | Self::CompareGreaterSigned
+            | Self::MaximumSigned
+            | Self::MinimumSigned
+            | Self::MaximumUnsigned
+            | Self::MinimumUnsigned => vector && lane_bits < bits,
+            Self::MultiplyHighSigned | Self::MultiplyHighUnsigned | Self::MultiplyAddWords => {
+                vector && lane_bits == 16
+            }
+            Self::AverageUnsigned => vector && matches!(lane_bits, 8 | 16),
+            Self::PackSignedSaturate | Self::PackUnsignedSaturate => {
+                vector && matches!(lane_bits, 16 | 32)
+            }
+            Self::SumAbsoluteDifferences | Self::ShuffleBytes => vector && lane_bits == 8,
+            Self::ShiftLeftByCount
+            | Self::ShiftRightByCount
+            | Self::ShiftArithmeticRightByCount => {
+                vector && matches!(lane_bits, 16 | 32 | 64) && lane_bits <= bits
+            }
             _ => vector,
         }
     }
@@ -2306,6 +2428,78 @@ pub enum X86FloatOp {
     /// CVTTPS2DQ and CVTTPD2DQ, IR schema 48: as `PackedToSigned`,
     /// truncated toward zero.
     PackedToSignedTruncate,
+    /// ADDPS/ADDPD, IR schema 64: every lane of `bits` of the register
+    /// plus the matching lane of the 128-bit source.
+    PackedAdd,
+    /// SUBPS/SUBPD, IR schema 64: as `PackedAdd`, subtracted.
+    PackedSubtract,
+    /// MULPS/MULPD, IR schema 64: as `PackedAdd`, multiplied.
+    PackedMultiply,
+    /// DIVPS/DIVPD, IR schema 64: as `PackedAdd`, divided.
+    PackedDivide,
+    /// MINPS/MINPD, IR schema 64: per lane, the source when either
+    /// operand is a NaN or both are zeros, otherwise the smaller, as
+    /// `Minimum`.
+    PackedMinimum,
+    /// MAXPS/MAXPD, IR schema 64: as `PackedMinimum`, the larger.
+    PackedMaximum,
+    /// SQRTPS/SQRTPD, IR schema 64: the square root of every lane of
+    /// `bits` of the 128-bit source; the register's earlier value is not
+    /// read.
+    PackedSquareRoot,
+    /// CMPPS/CMPPD imm8 = 0 (CMPEQPS/PD), IR schema 66: every lane of
+    /// `bits` filled with ones where the register lane equals the
+    /// source lane, zeroes elsewhere; a NaN on either side is unequal.
+    PackedCompareEqual,
+    /// CMPPS/CMPPD imm8 = 1 (CMPLTPS/PD), IR schema 66: ones where the
+    /// register lane is less than the source lane.
+    PackedCompareLessThan,
+    /// CMPPS/CMPPD imm8 = 2 (CMPLEPS/PD), IR schema 66: ones where the
+    /// register lane is less than or equal to the source lane.
+    PackedCompareLessOrEqual,
+    /// CMPPS/CMPPD imm8 = 3 (CMPUNORDPS/PD), IR schema 66: ones where
+    /// either lane is a NaN.
+    PackedCompareUnordered,
+    /// CMPPS/CMPPD imm8 = 4 (CMPNEQPS/PD), IR schema 66: ones where
+    /// the lanes differ or either is a NaN.
+    PackedCompareNotEqual,
+    /// CMPPS/CMPPD imm8 = 5 (CMPNLTPS/PD), IR schema 66: ones where
+    /// the register lane is not less than the source lane, NaNs
+    /// included.
+    PackedCompareNotLessThan,
+    /// CMPPS/CMPPD imm8 = 6 (CMPNLEPS/PD), IR schema 66: ones where
+    /// the register lane is not less than or equal to the source lane,
+    /// NaNs included.
+    PackedCompareNotLessOrEqual,
+    /// CMPPS/CMPPD imm8 = 7 (CMPORDPS/PD), IR schema 66: ones where
+    /// neither lane is a NaN.
+    PackedCompareOrdered,
+    /// CMPSS/CMPSD imm8 = 0 (CMPEQSS/SD), IR schema 66: the low lane of
+    /// `bits` filled with ones where it equals the source, zeroes
+    /// elsewhere, the other lanes kept; as `PackedCompareEqual` for
+    /// one lane.
+    CompareEqualMask,
+    /// CMPSS/CMPSD imm8 = 1 (CMPLTSS/SD), IR schema 66: as
+    /// `PackedCompareLessThan` for the low lane.
+    CompareLessThanMask,
+    /// CMPSS/CMPSD imm8 = 2 (CMPLESS/SD), IR schema 66: as
+    /// `PackedCompareLessOrEqual` for the low lane.
+    CompareLessOrEqualMask,
+    /// CMPSS/CMPSD imm8 = 3 (CMPUNORDSS/SD), IR schema 66: as
+    /// `PackedCompareUnordered` for the low lane.
+    CompareUnorderedMask,
+    /// CMPSS/CMPSD imm8 = 4 (CMPNEQSS/SD), IR schema 66: as
+    /// `PackedCompareNotEqual` for the low lane.
+    CompareNotEqualMask,
+    /// CMPSS/CMPSD imm8 = 5 (CMPNLTSS/SD), IR schema 66: as
+    /// `PackedCompareNotLessThan` for the low lane.
+    CompareNotLessThanMask,
+    /// CMPSS/CMPSD imm8 = 6 (CMPNLESS/SD), IR schema 66: as
+    /// `PackedCompareNotLessOrEqual` for the low lane.
+    CompareNotLessOrEqualMask,
+    /// CMPSS/CMPSD imm8 = 7 (CMPORDSS/SD), IR schema 66: as
+    /// `PackedCompareOrdered` for the low lane.
+    CompareOrderedMask,
 }
 
 impl X86FloatOp {
@@ -2317,8 +2511,8 @@ impl X86FloatOp {
         matches!(self, Self::ToSigned | Self::ToSignedTruncate)
     }
 
-    /// A packed conversion (IR schema 48): it writes all 128 bits of its
-    /// XMM register and does not read the register's earlier value.
+    /// A packed operation (IR schema 48 conversions, IR schema 64
+    /// arithmetic): it writes all 128 bits of its XMM register.
     pub(crate) fn is_packed(self) -> bool {
         matches!(
             self,
@@ -2327,7 +2521,82 @@ impl X86FloatOp {
                 | Self::PackedNarrow
                 | Self::PackedToSigned
                 | Self::PackedToSignedTruncate
+                | Self::PackedAdd
+                | Self::PackedSubtract
+                | Self::PackedMultiply
+                | Self::PackedDivide
+                | Self::PackedMinimum
+                | Self::PackedMaximum
+                | Self::PackedSquareRoot
+                | Self::PackedCompareEqual
+                | Self::PackedCompareLessThan
+                | Self::PackedCompareLessOrEqual
+                | Self::PackedCompareUnordered
+                | Self::PackedCompareNotEqual
+                | Self::PackedCompareNotLessThan
+                | Self::PackedCompareNotLessOrEqual
+                | Self::PackedCompareOrdered
         )
+    }
+
+    /// A CMPPS/PD/SS/SD compare mask (IR schema 66), packed or scalar:
+    /// the result lanes are all ones or all zeroes, and no arithmetic
+    /// flags are written (unlike `CompareOrdered`, COMISS/COMISD).
+    pub(crate) fn is_compare_mask(self) -> bool {
+        matches!(
+            self,
+            Self::PackedCompareEqual
+                | Self::PackedCompareLessThan
+                | Self::PackedCompareLessOrEqual
+                | Self::PackedCompareUnordered
+                | Self::PackedCompareNotEqual
+                | Self::PackedCompareNotLessThan
+                | Self::PackedCompareNotLessOrEqual
+                | Self::PackedCompareOrdered
+                | Self::CompareEqualMask
+                | Self::CompareLessThanMask
+                | Self::CompareLessOrEqualMask
+                | Self::CompareUnorderedMask
+                | Self::CompareNotEqualMask
+                | Self::CompareNotLessThanMask
+                | Self::CompareNotLessOrEqualMask
+                | Self::CompareOrderedMask
+        )
+    }
+
+    /// The imm8 predicate (0 to 7) of a compare mask, in the Intel SDM
+    /// order EQ, LT, LE, UNORD, NEQ, NLT, NLE, ORD.
+    pub(crate) fn compare_predicate(self) -> Option<u8> {
+        Some(match self {
+            Self::PackedCompareEqual | Self::CompareEqualMask => 0,
+            Self::PackedCompareLessThan | Self::CompareLessThanMask => 1,
+            Self::PackedCompareLessOrEqual | Self::CompareLessOrEqualMask => 2,
+            Self::PackedCompareUnordered | Self::CompareUnorderedMask => 3,
+            Self::PackedCompareNotEqual | Self::CompareNotEqualMask => 4,
+            Self::PackedCompareNotLessThan | Self::CompareNotLessThanMask => 5,
+            Self::PackedCompareNotLessOrEqual | Self::CompareNotLessOrEqualMask => 6,
+            Self::PackedCompareOrdered | Self::CompareOrderedMask => 7,
+            _ => return None,
+        })
+    }
+
+    /// Whether the operation reads its register's earlier value: a scalar
+    /// operation keeps the lanes above `bits` (a comparison reads the low
+    /// lane), and a two-operand packed arithmetic operation reads every
+    /// lane. A conversion to an integer writes a general register, a
+    /// packed conversion and `PackedSquareRoot` replace the whole XMM
+    /// register from the source alone.
+    pub(crate) fn reads_destination(self) -> bool {
+        !self.to_integer()
+            && !matches!(
+                self,
+                Self::PackedFromSigned
+                    | Self::PackedWiden
+                    | Self::PackedNarrow
+                    | Self::PackedToSigned
+                    | Self::PackedToSignedTruncate
+                    | Self::PackedSquareRoot
+            )
     }
 
     /// Whether a packed conversion converts from or to doubleword
@@ -2348,7 +2617,24 @@ impl X86FloatOp {
             // Two doublewords become two doubles; four become four singles.
             Self::PackedFromSigned => Some(if bits == 64 { 64 } else { 128 }),
             Self::PackedWiden => Some(64),
-            Self::PackedNarrow | Self::PackedToSigned | Self::PackedToSignedTruncate => Some(128),
+            Self::PackedNarrow
+            | Self::PackedToSigned
+            | Self::PackedToSignedTruncate
+            | Self::PackedAdd
+            | Self::PackedSubtract
+            | Self::PackedMultiply
+            | Self::PackedDivide
+            | Self::PackedMinimum
+            | Self::PackedMaximum
+            | Self::PackedSquareRoot
+            | Self::PackedCompareEqual
+            | Self::PackedCompareLessThan
+            | Self::PackedCompareLessOrEqual
+            | Self::PackedCompareUnordered
+            | Self::PackedCompareNotEqual
+            | Self::PackedCompareNotLessThan
+            | Self::PackedCompareNotLessOrEqual
+            | Self::PackedCompareOrdered => Some(128),
             _ => Some(bits),
         }
     }
@@ -2530,6 +2816,23 @@ pub enum X87Op {
     IncrementStackPointer,
     /// FDECSTP: TOP -= 1 (mod 8), tags unchanged.
     DecrementStackPointer,
+    /// FNSTENV/FSTENV m14byte/m28byte (IR schema 67): store the
+    /// environment (control, status and tag words and the instruction
+    /// and data pointers) to memory, then set every exception mask in
+    /// the control word. The registers and the status word are
+    /// unchanged.
+    StoreEnvironment,
+    /// FLDENV m14byte/m28byte (IR schema 67): load the environment
+    /// from memory. The registers keep their values; the tag word,
+    /// control word and status word come from memory.
+    LoadEnvironment,
+    /// FNSAVE/FSAVE m94byte/m108byte (IR schema 67): store the
+    /// environment and all eight registers to memory, then initialize
+    /// as FNINIT does.
+    StoreState,
+    /// FRSTOR m94byte/m108byte (IR schema 67): load the environment
+    /// and all eight registers from memory.
+    RestoreState,
 }
 
 impl X87Op {
@@ -2558,6 +2861,24 @@ impl X87Op {
                 | Self::Initialize
                 | Self::IncrementStackPointer
                 | Self::DecrementStackPointer
+                | Self::LoadEnvironment
+                | Self::RestoreState
+        )
+    }
+
+    /// Whether the operation writes the control word: the control load,
+    /// initializing, and the environment and state forms of IR schema
+    /// 67 (FNSTENV masks every exception after storing, FNSAVE
+    /// initializes after storing).
+    pub(crate) fn writes_control(self) -> bool {
+        matches!(
+            self,
+            Self::LoadControl
+                | Self::Initialize
+                | Self::StoreEnvironment
+                | Self::LoadEnvironment
+                | Self::StoreState
+                | Self::RestoreState
         )
     }
 
@@ -2573,6 +2894,7 @@ impl X87Op {
                 Self::Store
                     | Self::StoreInteger
                     | Self::StoreIntegerTruncate
+                    | Self::StoreEnvironment
                     | Self::Compare
                     | Self::CompareUnordered
                     | Self::CompareInteger
@@ -2598,6 +2920,7 @@ impl X87Op {
                 | Self::StoreStatus
                 | Self::ClearExceptions
                 | Self::Initialize
+                | Self::RestoreState
         )
     }
 
@@ -2607,7 +2930,7 @@ impl X87Op {
     pub(crate) fn writes_status(self) -> bool {
         !matches!(
             self,
-            Self::LoadControl | Self::StoreControl | Self::StoreStatus
+            Self::LoadControl | Self::StoreControl | Self::StoreStatus | Self::StoreEnvironment
         )
     }
 
@@ -2799,6 +3122,34 @@ pub(crate) fn x87_valid(
         StoreControl => {
             bits == 16 && memory_destination && source.is_none() && register.is_none() && pops == 0
         }
+        StoreEnvironment => {
+            matches!(bits, 112 | 224)
+                && memory_destination
+                && source.is_none()
+                && register.is_none()
+                && pops == 0
+        }
+        LoadEnvironment => {
+            matches!(bits, 112 | 224)
+                && memory_source
+                && destination.is_none()
+                && register.is_none()
+                && pops == 0
+        }
+        StoreState => {
+            matches!(bits, 752 | 864)
+                && memory_destination
+                && source.is_none()
+                && register.is_none()
+                && pops == 0
+        }
+        RestoreState => {
+            matches!(bits, 752 | 864)
+                && memory_source
+                && destination.is_none()
+                && register.is_none()
+                && pops == 0
+        }
         StoreStatus => {
             bits == 16
                 && source.is_none()
@@ -2921,9 +3272,19 @@ pub enum X86SystemOp {
     /// the upper half of each root, with processor identification data. It
     /// changes no flags or memory.
     Cpuid,
+    /// `INT vector` (IR schema 67, 32-bit code; INT1 is vector 1): a
+    /// software interrupt. Registers, flags and memory are unchanged by
+    /// the instruction itself; execution continues only if a handler
+    /// resumes it. INT 29h is `FastFail` instead, as in 64-bit code.
+    Interrupt { vector: u8 },
     /// RDTSC loads the time-stamp counter into EDX:EAX, clearing the upper
     /// half of both roots. It changes no flags or memory.
     Rdtsc,
+    /// XGETBV (IR schema 68, 32-bit code) reads the extended control
+    /// register ECX names into EDX:EAX, clearing the upper half of both
+    /// roots. It changes no flags or memory; the value is processor
+    /// state the IR does not track.
+    Xgetbv,
     /// HLT stops instruction execution until an interrupt. It is privileged
     /// and raises #GP outside ring 0.
     Halt,
@@ -3490,6 +3851,12 @@ pub enum Effect {
         divisor: Value,
         bits: u16,
         signed: bool,
+        /// 64 for RDX:RAX, 32 for EDX:EAX (IR schema 65).
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
     },
     /// Select a bit with the index reduced modulo the operand width. CF
     /// receives the original bit and ZF is preserved. OF/SF/AF/PF are undefined.
@@ -3518,6 +3885,12 @@ pub enum Effect {
         multiplier: Value,
         bits: u16,
         signed: bool,
+        /// 64 for RDX:RAX, 32 for EDX:EAX (IR schema 65).
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
     },
     /// An x86 SSE scalar floating-point operation on the successful path
     /// (IR schema 33). `bits` is the width of the floating-point value the
@@ -3538,7 +3911,11 @@ pub enum Effect {
     /// replaces all 128 bits of `register` and does not read its earlier
     /// value; `bits` is its floating-point lane width, `integer_bits` is 32
     /// for a conversion from or to doublewords, and `source` is the 64 or
-    /// 128 bits [`X86FloatOp::source_bits`] gives.
+    /// 128 bits [`X86FloatOp::source_bits`] gives. A packed arithmetic
+    /// operation (IR schema 64) likewise replaces all 128 bits, with
+    /// `bits` its lane width and a 128-bit `source`; the two-operand forms
+    /// read the register's earlier value as the left operand of every
+    /// lane ([`X86FloatOp::reads_destination`]).
     ///
     /// Every form reads the MXCSR control fields (rounding, DAZ, FTZ,
     /// masks), the pseudo-register `mxcsr`, and adds the exceptions it
@@ -3761,9 +4138,16 @@ pub enum Effect {
         flag: X86Flag,
         update: X86BitUpdate,
     },
-    /// LAHF: AH receives SF:ZF:0:AF:0:PF:1:CF. Other RAX bits and all
-    /// flags are preserved.
-    X86LoadAh,
+    /// LAHF: AH receives SF:ZF:0:AF:0:PF:1:CF. Other accumulator bits
+    /// and all flags are preserved. `address_bits` is 64 for RAX, 32
+    /// for EAX (IR schema 65).
+    X86LoadAh {
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
+    },
     /// RCL (`left`) or RCR: rotate the destination through CF. The count
     /// is masked to 6 bits for a 64-bit operand and 5 bits otherwise, then
     /// reduced modulo 9 or 17 for 8- and 16-bit operands. The value and CF
@@ -3801,11 +4185,17 @@ pub enum Effect {
     /// is unchanged. Otherwise the accumulator receives the destination,
     /// with a 32-bit load clearing the upper half of RAX, and a memory
     /// destination is rewritten with its old value. All inputs come from
-    /// the pre-instruction state.
+    /// the pre-instruction state. `address_bits` is 64 for the RAX
+    /// accumulator, 32 for EAX (IR schema 67).
     X86CompareExchange {
         destination: Location,
         source: Value,
         bits: u16,
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
     },
     /// JRCXZ, JECXZ, LOOP, LOOPE or LOOPNE. Without `decrement` the branch
     /// is taken when the pre-instruction counter is zero. With `decrement`
@@ -3819,22 +4209,64 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         zero_flag: Option<bool>,
     },
-    /// A string instruction with 64-bit addressing, run to completion.
+    /// A string instruction, run to completion, with the addressing
+    /// `address_bits` names (64-bit, or 32-bit from IR schema 65).
     /// Each iteration transfers or compares one element and then moves
     /// every index register it uses by the element size, upward when DF is
     /// clear and downward when DF is set. Repeat forms run zero iterations
-    /// when RCX is zero. Compare and scan set CF, OF, SF, ZF, AF and PF as
+    /// when the count register is zero. Compare and scan set CF, OF, SF, ZF, AF and PF as
     /// CMP of the first operand listed in `X86StringOp` with the second,
     /// from the last iteration; zero iterations preserve the flags. A
-    /// 32-bit load clears the upper half of RAX. Faults and interruption
+    /// 32-bit load clears the upper half of a 64-bit accumulator. Faults and interruption
     /// between iterations are outside this successful-execution model.
     X86String {
         op: X86StringOp,
         element_bits: u16,
         repeat: X86Repeat,
+        /// 64 for RCX/RSI/RDI/RAX addressing, 32 for ECX/ESI/EDI/EAX
+        /// (IR schema 65); index updates wrap at this width.
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
     },
     X86System {
         op: X86SystemOp,
+        /// 64 for the RAX-family roots CPUID and RDTSC write, 32 for
+        /// the EAX family (IR schema 67).
+        #[serde(
+            default = "x86_address_bits_64",
+            skip_serializing_if = "x86_address_bits_is_64"
+        )]
+        address_bits: u8,
+    },
+    /// PUSHFD/POPFD (`bits` 32) or PUSHFW/POPFW (`bits` 16), IR schema
+    /// 67: push the flags word on the stack (`push`), or load it from
+    /// the stack. The arithmetic flags and DF are the tracked part of
+    /// the word; its system bits (IOPL, VM, AC, ID, ...) are not
+    /// tracked anywhere, so the pushed word is not determined by the
+    /// IR and a pop leaves the arithmetic flags and DF undetermined.
+    /// The stack pointer moves by `bits / 8` either way.
+    X86FlagsTransfer {
+        push: bool,
+        bits: u16,
+    },
+    /// PCMPISTRI/PCMPISTRM/PCMPESTRI/PCMPESTRM (IR schema 68, 32-bit
+    /// code): the SSE4.2 packed string compare of the 128-bit `left`
+    /// (the destination register operand) and `right` (the register or
+    /// memory source) under the `imm8` mode byte. The index forms
+    /// (`mask` false) write ECX, the mask forms write XMM0; both write
+    /// the arithmetic flags. The explicit forms (`explicit` true) also
+    /// read the string lengths in EAX and EDX. The comparison result
+    /// itself is not determined by the IR: the written register and
+    /// the flags are undetermined after it, as for CPUID.
+    X86PackedStringCompare {
+        explicit: bool,
+        mask: bool,
+        imm8: u8,
+        left: Value,
+        right: Value,
     },
     /// An instruction without modeled semantics whose possible writes are
     /// bounded by the decoder's operand and implicit-register information.
@@ -5475,6 +5907,7 @@ fn lift_function_with_layers(
                             lifted.status = LiftStatus::Exact;
                             lifted.effects = vec![Effect::X86System {
                                 op: X86SystemOp::FastFail,
+                                address_bits: 64,
                             }];
                         }
                         // A system call follows the kernel's convention,
@@ -5488,7 +5921,10 @@ fn lift_function_with_layers(
                             && let Some(op) = system_call
                         {
                             lifted.status = LiftStatus::Exact;
-                            lifted.effects = vec![Effect::X86System { op }];
+                            lifted.effects = vec![Effect::X86System {
+                                op,
+                                address_bits: 64,
+                            }];
                         }
                         lifted
                     } else if graph.architecture == crate::ne::ARCHITECTURE
@@ -5517,7 +5953,10 @@ fn lift_function_with_layers(
                             && let Some(op) = op
                         {
                             lifted.status = LiftStatus::Exact;
-                            lifted.effects = vec![Effect::X86System { op }];
+                            lifted.effects = vec![Effect::X86System {
+                                op,
+                                address_bits: 64,
+                            }];
                         }
                         lifted
                     } else if schema_version >= ARM32_IR_SCHEMA_VERSION
@@ -6027,6 +6466,175 @@ pub(crate) fn graph_has_i386_x87(graph: &FunctionGraph) -> bool {
                                 .status
                                 == LiftStatus::Opaque
                             && x86_32_ir::lift_record(record, I386_X87_IR_SCHEMA_VERSION).status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 64 lifts a packed SSE instruction of this PE32 i386
+/// graph that schema 63 leaves opaque. Only PE32 i386 graphs select the
+/// schema (semantic row 88); ELF and XBE i386 graphs keep their earlier
+/// selection.
+pub(crate) fn graph_has_i386_sse_packed(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386SsePacked,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        record.flow == "next"
+                            && x86_32_ir::lift_record(record, I386_X87_IR_SCHEMA_VERSION).status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(record, I386_SSE_PACKED_IR_SCHEMA_VERSION)
+                                .status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 65 lifts a one-operand multiply or divide, a
+/// string instruction, a LOCK form, CLD/STD or LAHF of this PE32 i386
+/// graph that schema 64 leaves opaque. Only PE32 i386 graphs select the
+/// schema (semantic row 89); ELF and XBE i386 graphs keep their earlier
+/// selection.
+pub(crate) fn graph_has_i386_wide_string(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386WideString,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        record.flow == "next"
+                            && x86_32_ir::lift_record(record, I386_SSE_PACKED_IR_SCHEMA_VERSION)
+                                .status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(record, I386_WIDE_STRING_IR_SCHEMA_VERSION)
+                                .status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 66 lifts a remaining packed SSE instruction of
+/// this PE32 i386 graph that schema 65 leaves opaque. Only PE32 i386
+/// graphs select the schema (semantic row 90); ELF and XBE i386 graphs
+/// keep their earlier selection.
+pub(crate) fn graph_has_i386_packed_remainder(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386PackedRemainder,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        record.flow == "next"
+                            && x86_32_ir::lift_record(record, I386_WIDE_STRING_IR_SCHEMA_VERSION)
+                                .status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(
+                                record,
+                                I386_PACKED_REMAINDER_IR_SCHEMA_VERSION,
+                            )
+                            .status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 67 lifts an integer or legacy instruction of this
+/// PE32 i386 graph that schema 66 leaves opaque. Only PE32 i386 graphs
+/// select the schema (semantic row 91); ELF and XBE i386 graphs keep
+/// their earlier selection. Unlike the earlier questions this one also
+/// reads the trap and conditional-branch records: INT ends a block as
+/// a trap and LOOP/JECXZ as conditional branches, and schema 67 lifts
+/// both. INT3 (`cc`) and INT 29h (`cd29`) do not select the row: the
+/// graph lift has recorded them as breakpoint and fast-fail traps
+/// since IR schema 49, so selecting row 91 for them alone would move
+/// sealed bytes for no rendering gain.
+pub(crate) fn graph_has_i386_integer_remainder(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386IntegerRemainder,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        matches!(&*record.flow, "next" | "trap" | "conditional_branch")
+                            && !matches!(&*record.bytes.as_str(), "cc" | "cd29")
+                            && x86_32_ir::lift_record(
+                                record,
+                                I386_PACKED_REMAINDER_IR_SCHEMA_VERSION,
+                            )
+                            .status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(
+                                record,
+                                I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION,
+                            )
+                            .status
+                                != LiftStatus::Opaque
+                    })
+        },
+    )
+}
+
+/// Whether IR schema 68 lifts an extension instruction of this PE32
+/// i386 graph that schema 67 leaves opaque. Only PE32 i386 graphs
+/// select the schema (semantic row 92); ELF and XBE i386 graphs keep
+/// their earlier selection. Every schema 68 form is a fallthrough
+/// record: a BND or REPZ prefix on a transfer already lifts as the
+/// plain transfer at schema 67, so no transfer selects the row.
+pub(crate) fn graph_has_i386_extension_remainder(graph: &FunctionGraph) -> bool {
+    crate::decompile::graph_facts::once(
+        graph,
+        crate::decompile::graph_facts::Fact::I386ExtensionRemainder,
+        0,
+        || {
+            graph.architecture == "i386"
+                && graph.format == "pe"
+                && graph
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.instructions)
+                    .any(|record| {
+                        record.flow == "next"
+                            && x86_32_ir::lift_record(
+                                record,
+                                I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION,
+                            )
+                            .status
+                                == LiftStatus::Opaque
+                            && x86_32_ir::lift_record(
+                                record,
+                                I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION,
+                            )
+                            .status
                                 != LiftStatus::Opaque
                     })
         },
@@ -6685,6 +7293,7 @@ fn lift_divide(instruction: &Instruction) -> (LiftStatus, Vec<Effect>) {
             divisor: read(divisor),
             bits,
             signed: instruction.mnemonic() == Mnemonic::Idiv,
+            address_bits: 64,
         }],
     )
 }
@@ -6701,6 +7310,7 @@ fn lift_wide_multiply(instruction: &Instruction) -> (LiftStatus, Vec<Effect>) {
             multiplier: read(multiplier),
             bits,
             signed: instruction.mnemonic() == Mnemonic::Imul,
+            address_bits: 64,
         }],
     )
 }
@@ -7452,12 +8062,14 @@ mod tests {
             effects(&graph, NATIVE_COVERAGE_IR_SCHEMA_VERSION),
             [Effect::X86System {
                 op: X86SystemOp::FastFail
+                address_bits: 64,
             }]
         );
         assert_ne!(
             effects(&graph, IR_SCHEMA_VERSION),
             [Effect::X86System {
                 op: X86SystemOp::FastFail
+                address_bits: 64,
             }]
         );
         graph.format = "elf".to_owned();
@@ -7465,6 +8077,7 @@ mod tests {
             effects(&graph, NATIVE_COVERAGE_IR_SCHEMA_VERSION),
             [Effect::X86System {
                 op: X86SystemOp::FastFail
+                address_bits: 64,
             }]
         );
     }
@@ -7511,7 +8124,15 @@ mod tests {
             let instruction = ir.blocks[0].instructions[0].clone();
             (instruction.status, instruction.effects)
         };
-        let system = |op| (LiftStatus::Exact, vec![Effect::X86System { op }]);
+        let system = |op| {
+            (
+                LiftStatus::Exact,
+                vec![Effect::X86System {
+                    op,
+                    address_bits: 64,
+                }],
+            )
+        };
         let native = NATIVE_COVERAGE_IR_SCHEMA_VERSION;
         assert_eq!(
             lifted("pe", "0f05", native),
@@ -7533,6 +8154,7 @@ mod tests {
                     effect,
                     Effect::X86System {
                         op: X86SystemOp::WindowsSystemCall | X86SystemOp::LinuxSystemCall
+                        address_bits: 64,
                     }
                 )),
                 "{format} {bytes}: {effects:?}"
@@ -7563,6 +8185,7 @@ mod tests {
                     multiplier: Value::Read { location },
                     bits: width,
                     signed: is_signed,
+                    address_bits: 64,
                 },
             ] = instruction.effects.as_slice()
             else {
@@ -7693,6 +8316,7 @@ mod tests {
                     }),
                     bits,
                     signed,
+                    address_bits: 64,
                 }],
             );
             assert_eq!(
@@ -7705,7 +8329,7 @@ mod tests {
         assert_eq!(ir.status, LiftStatus::Exact);
         assert!(matches!(
             ir.effects.as_slice(),
-            [Effect::X86Divide { divisor: Value::Read { location }, bits: 64, signed: true }]
+            [Effect::X86Divide { divisor: Value::Read { location }, bits: 64, signed: true, address_bits: 64 }]
                 if matches!(location.as_ref(), Location::Memory { address, bits: 64 }
                     if address.segment.as_deref() == Some("fs")
                         && address.base.as_ref().is_some_and(|base| base.root == "rax")
@@ -7730,7 +8354,7 @@ mod tests {
                         slice: RegisterSlice {
                             root: "rdx".into(),
                             low_bit: 0,
-                            bits: bits as u8
+                            bits: bits as u8,
                         },
                     },
                     zero_extend_upper: bits == 32,

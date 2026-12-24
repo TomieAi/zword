@@ -338,7 +338,18 @@ impl Printer<'_> {
         if !self.valid_c {
             return false;
         }
-        let Some(low) = self.input_of(reads, args, "rax") else {
+        let address_bits = match *effect {
+            Effect::X86Divide { address_bits, .. }
+            | Effect::X86WideMultiply { address_bits, .. } => address_bits,
+            _ => return false,
+        };
+        let (Some(low_root), Some(high_root)) = (
+            crate::ir::x86_implicit_root(address_bits, "rax"),
+            crate::ir::x86_implicit_root(address_bits, "rdx"),
+        ) else {
+            return false;
+        };
+        let Some(low) = self.input_of(reads, args, low_root) else {
             return false;
         };
         let start = line.text.len();
@@ -348,14 +359,17 @@ impl Printer<'_> {
                 ref divisor,
                 bits: bits @ (32 | 64),
                 signed,
+                ..
             } => {
-                let Some(high) = self.input_of(reads, args, "rdx") else {
+                let Some(high) = self.input_of(reads, args, high_root) else {
                     return false;
                 };
-                let operator = match result {
-                    "rax" => " / ",
-                    "rdx" => " % ",
-                    _ => return false,
+                let operator = if result == low_root {
+                    " / "
+                } else if result == high_root {
+                    " % "
+                } else {
+                    return false;
                 };
                 if !self.extends_dividend(low, high, bits, signed) {
                     return false;
@@ -371,9 +385,10 @@ impl Printer<'_> {
                 ref multiplier,
                 bits,
                 signed,
+                ..
             } => match (result, bits) {
                 // The low half: the product modulo 2^bits.
-                ("rax", 32 | 64) => {
+                (name, 32 | 64) if name == low_root => {
                     let _ = write!(line.text, "(uint{bits}_t)(");
                     self.typed_low(line, low, bits, false);
                     line.text.push_str(" * ");
@@ -383,7 +398,7 @@ impl Printer<'_> {
                 }
                 // The high half: the product in the next wider type,
                 // shifted down by the width.
-                ("rdx", 32 | 64) => {
+                (name, 32 | 64) if name == high_root => {
                     let (wide, narrow) = match (bits, signed) {
                         (64, false) => ("unsigned __int128", "uint64_t"),
                         (64, true) => ("__int128", "int64_t"),

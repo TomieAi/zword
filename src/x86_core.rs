@@ -80,7 +80,12 @@ fn lift_locked(instruction: &Instruction, schema_version: u32) -> (LiftStatus, V
 
 fn lift_plain(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effect>) {
     use Mnemonic::*;
-    let system = |op| exact(vec![Effect::X86System { op }]);
+    let system = |op| {
+        exact(vec![Effect::X86System {
+            op,
+            address_bits: 64,
+        }])
+    };
     match instruction.mnemonic() {
         Jrcxz | Jecxz | Jcxz | Loop | Loope | Loopne => {
             return match lift_count_branch(instruction) {
@@ -173,7 +178,7 @@ fn lift_core(instruction: &Instruction) -> Option<Vec<Effect>> {
         Cmc => flag(X86Flag::Carry, X86BitUpdate::Complement),
         Cld => flag(X86Flag::Direction, X86BitUpdate::Reset),
         Std => flag(X86Flag::Direction, X86BitUpdate::Set),
-        Lahf => Some(vec![Effect::X86LoadAh]),
+        Lahf => Some(vec![Effect::X86LoadAh { address_bits: 64 }]),
         Sahf => Some(vec![Effect::Flags {
             op: BinaryOp::Or,
             rule: FlagRule::X86StoreAh,
@@ -451,6 +456,7 @@ fn lift_compare_exchange(instruction: &Instruction) -> Option<Vec<Effect>> {
         destination,
         source,
         bits,
+        address_bits: 64,
     }])
 }
 
@@ -770,6 +776,7 @@ fn lift_syscall() -> (LiftStatus, Vec<Effect>) {
         vec![
             Effect::X86System {
                 op: X86SystemOp::Syscall,
+                address_bits: 64,
             },
             Effect::BoundedOpaque {
                 reason: SYSCALL_BOUND_REASON.to_owned(),
@@ -841,6 +848,7 @@ fn lift_string(instruction: &Instruction, op: X86StringOp, element_bits: u16) ->
         op,
         element_bits,
         repeat,
+        address_bits: 64,
     })
 }
 
@@ -1770,7 +1778,13 @@ mod tests {
             (&[0x0f, 0x31], X86SystemOp::Rdtsc),
             (&[0xf4], X86SystemOp::Halt),
         ] {
-            assert_eq!(exact(bytes), [Effect::X86System { op }]);
+            assert_eq!(
+                exact(bytes),
+                [Effect::X86System {
+                    op,
+                    address_bits: 64
+                }]
+            );
             assert_eq!(lift_at(bytes, PRE_CORE).status, LiftStatus::Opaque);
         }
         let syscall = lift(&[0x0f, 0x05]);
@@ -1778,6 +1792,7 @@ mod tests {
         let [
             Effect::X86System {
                 op: X86SystemOp::Syscall,
+                address_bits: 64,
             },
             Effect::BoundedOpaque {
                 registers,
@@ -2000,7 +2015,7 @@ mod tests {
             call.effects.as_slice(),
             [
                 Effect::Call {
-                    target: ControlTarget::Direct { address: 0x1016 }
+                    target: ControlTarget::Direct { address: 0x1016 },
                 },
                 Effect::Opaque { .. }
             ]

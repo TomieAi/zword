@@ -2842,6 +2842,7 @@ fn compare_exchange_and_bit_test_flags_become_comparisons() {
                     destination: memory(based("rcx", 0), bits),
                     source: read("rdx"),
                     bits,
+                    address_bits: 64,
                 },
                 branch(0x20, Some(code)),
             ],
