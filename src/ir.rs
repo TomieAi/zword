@@ -8061,14 +8061,14 @@ mod tests {
         assert_eq!(
             effects(&graph, NATIVE_COVERAGE_IR_SCHEMA_VERSION),
             [Effect::X86System {
-                op: X86SystemOp::FastFail
+                op: X86SystemOp::FastFail,
                 address_bits: 64,
             }]
         );
         assert_ne!(
             effects(&graph, IR_SCHEMA_VERSION),
             [Effect::X86System {
-                op: X86SystemOp::FastFail
+                op: X86SystemOp::FastFail,
                 address_bits: 64,
             }]
         );
@@ -8076,7 +8076,7 @@ mod tests {
         assert_ne!(
             effects(&graph, NATIVE_COVERAGE_IR_SCHEMA_VERSION),
             [Effect::X86System {
-                op: X86SystemOp::FastFail
+                op: X86SystemOp::FastFail,
                 address_bits: 64,
             }]
         );
@@ -8153,7 +8153,7 @@ mod tests {
                 !effects.iter().any(|effect| matches!(
                     effect,
                     Effect::X86System {
-                        op: X86SystemOp::WindowsSystemCall | X86SystemOp::LinuxSystemCall
+                        op: X86SystemOp::WindowsSystemCall | X86SystemOp::LinuxSystemCall,
                         address_bits: 64,
                     }
                 )),
