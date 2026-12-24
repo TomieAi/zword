@@ -2126,10 +2126,10 @@ mod tests {
                 Effect::X86WideMultiply {
                     multiplier: Value::Read {
                         location: Box::new(location("rax", 0, 8)),
-                        address_bits: 64,
                     },
                     bits: 8,
                     signed: false,
+                    address_bits: 64,
                 },
                 Effect::X86WideMultiply {
                     multiplier: constant(9),

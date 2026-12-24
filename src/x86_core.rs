@@ -1974,6 +1974,7 @@ mod tests {
                 op: X86StringOp::Store,
                 element_bits: 8,
                 repeat: X86Repeat::None,
+                address_bits: 64,
             }]
         );
     }

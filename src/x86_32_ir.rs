@@ -4034,7 +4034,7 @@ mod tests {
             );
             assert!(op.is_packed(), "{bytes}");
             assert_eq!(op.reads_destination(), reads, "{bytes}");
-            assert_eq!(op.source_bits(bits, integer_bits), Some(source_bits));
+            assert_eq!(op.source_bits(bits, integer_bits), Some(u16::from(source_bits)));
         }
         // pextrw eax, xmm0, 3: lane 3 zero-extended into EAX.
         assert!(matches!(
@@ -4454,7 +4454,7 @@ mod tests {
             assert!(op.is_compare_mask() && !op.is_comparison(), "{bytes}");
             assert_eq!(op.is_packed(), source_bits == 128, "{bytes}");
             assert!(op.reads_destination(), "{bytes}");
-            assert_eq!(op.source_bits(bits, None), Some(source_bits));
+            assert_eq!(op.source_bits(bits, None), Some(u16::from(source_bits)));
         }
         // movntdq is a plain 128-bit store.
         assert!(matches!(
