@@ -91,13 +91,26 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
         instruction,
         model_segments: schema_version >= I386_SEGMENT_IR_SCHEMA_VERSION,
     };
+    // A LOCK, REP or REPNE prefix on a transfer: the prefix rejection
+    // below the flow match never sees it, so gate it here. Before IR
+    // schema 67 every prefixed transfer stays opaque, as the sealed
+    // legacy schemas record it; from 67 a BND/REPZ transfer lifts as
+    // the plain transfer, and a LOCK transfer stays opaque.
+    if instruction.flow_control() != FlowControl::Next
+        && (instruction.has_lock_prefix()
+            || (schema_version < I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION
+                && (instruction.has_rep_prefix() || instruction.has_repne_prefix())))
+    {
+        return unsupported("atomic or repeat prefix semantics are not modeled");
+    }
     // LOOP, LOOPE, LOOPNE and JECXZ/JCXZ (IR schema 67) decrement or
     // test the count register before branching, and INT3, INT, INT1
     // and UD2 end the block as traps; both shapes fall outside the
     // flow match below, so they lift first. LOOPE/LOOPNE carry a
     // condition code in iced, so the generic conditional-branch arm
-    // excludes them: before schema 67 they stay opaque, which is
-    // what selects row 91 for a graph containing one.
+    // excludes them from schema 62: opaque at 62..66, which is what
+    // selects row 91 for a graph containing one, while the sealed
+    // legacy schemas keep the plain branch they recorded.
     if schema_version >= I386_INTEGER_REMAINDER_IR_SCHEMA_VERSION
         && let Some(effects) = lift_count_branch_or_trap(instruction)
     {
@@ -107,7 +120,8 @@ fn lift(instruction: &Instruction, schema_version: u32) -> (LiftStatus, Vec<Effe
         FlowControl::ConditionalBranch
             if instruction.condition_code() != ConditionCode::None
                 && instruction.op0_kind() == OpKind::NearBranch32
-                && !matches!(instruction.mnemonic(), Mnemonic::Loope | Mnemonic::Loopne) =>
+                && !(schema_version >= I386_SSE_SCALAR_IR_SCHEMA_VERSION
+                    && matches!(instruction.mnemonic(), Mnemonic::Loope | Mnemonic::Loopne)) =>
         {
             return (
                 LiftStatus::Exact,
@@ -4916,6 +4930,35 @@ mod tests {
             .status,
             LiftStatus::Partial
         );
+        // Before schema 67 a prefixed transfer is opaque, as the
+        // sealed legacy schemas record it, and a LOCK transfer stays
+        // opaque at every schema.
+        for bytes in ["f2c3", "f3c3", "f20f8501000000", "f2ffe0", "f2e801000000"] {
+            assert_eq!(
+                lift_hex_for_schema(bytes, I386_PACKED_REMAINDER_IR_SCHEMA_VERSION).status,
+                LiftStatus::Opaque,
+                "{bytes} at 66"
+            );
+        }
+        assert_eq!(
+            lift_hex_for_schema("f0c3", I386_EXTENSION_REMAINDER_IR_SCHEMA_VERSION).status,
+            LiftStatus::Opaque,
+            "lock ret at 68"
+        );
+        // LOOPE/LOOPNE are opaque at 62..66 so row 91 selects them,
+        // but the sealed legacy schemas keep the plain branch.
+        for bytes in ["e0fe", "e1fe"] {
+            assert_eq!(
+                lift_hex_for_schema(bytes, 31).status,
+                LiftStatus::Exact,
+                "{bytes} at 31"
+            );
+            assert_eq!(
+                lift_hex_for_schema(bytes, I386_SSE_SCALAR_IR_SCHEMA_VERSION).status,
+                LiftStatus::Opaque,
+                "{bytes} at 62"
+            );
+        }
         // Outside this lift, documented in
         // `lift_extension_remainder`: the 256-bit and EVEX forms,
         // the mandatory-prefix forms, the privileged and BCD forms,
