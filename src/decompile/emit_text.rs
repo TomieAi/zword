@@ -425,15 +425,25 @@ pub(crate) fn signed_literal(constant: u128, bits: u16) -> ShortText {
 }
 
 /// The explicit operand of an x86 one-operand multiply or divide, its
-/// width, and whether the instruction also reads RDX implicitly: DX:AX,
-/// EDX:EAX and RDX:RAX are a divide's dividend; a multiply reads only the
-/// accumulator, but at 16 bits it keeps the upper bits of RDX it writes.
-fn wide_operand(effect: &Effect) -> Option<(&IrValue, u16, bool)> {
+/// width, whether the instruction also reads the high root implicitly,
+/// and the address width that names those roots (`eax`/`edx` at 32,
+/// `rax`/`rdx` at 64): DX:AX, EDX:EAX and RDX:RAX are a divide's
+/// dividend; a multiply reads only the accumulator, but at 16 bits it
+/// keeps the upper bits of the high root it writes.
+fn wide_operand(effect: &Effect) -> Option<(&IrValue, u16, bool, u8)> {
     match effect {
         Effect::X86WideMultiply {
-            multiplier, bits, ..
-        } => Some((multiplier, *bits, *bits == 16)),
-        Effect::X86Divide { divisor, bits, .. } => Some((divisor, *bits, *bits != 8)),
+            multiplier,
+            bits,
+            address_bits,
+            ..
+        } => Some((multiplier, *bits, *bits == 16, *address_bits)),
+        Effect::X86Divide {
+            divisor,
+            bits,
+            address_bits,
+            ..
+        } => Some((divisor, *bits, *bits != 8, *address_bits)),
         _ => None,
     }
 }
@@ -4619,14 +4629,18 @@ impl Printer<'_> {
                 }
             }
         } else if self.explicit_operands
-            && let Some((source, bits, reads_rdx)) = wide_operand(effect.as_ref())
+            && let Some((source, bits, reads_high, address_bits)) = wide_operand(effect.as_ref())
         {
             // An x86 one-operand multiply or divide: the registers the
-            // instruction reads implicitly by name (RAX, and RDX where it
-            // reads the high half of the dividend or, at 16 bits, of the
-            // multiplicand's destination), then its explicit operand as the
-            // value it reads, `src=`. Naming every register read printed
-            // `mul rdx` and `mul qword ptr [rdx]` alike (issue #15).
+            // instruction reads implicitly by name (the accumulator root,
+            // and the high root where it reads the high half of the
+            // dividend or, at 16 bits, of the multiplicand's destination;
+            // `eax`/`edx` at address width 32, `rax`/`rdx` at 64), then
+            // its explicit operand as the value it reads, `src=`. Naming
+            // every register read printed `mul rdx` and
+            // `mul qword ptr [rdx]` alike (issue #15).
+            let accumulator = crate::ir::x86_implicit_root(address_bits, "rax").unwrap_or("rax");
+            let high = crate::ir::x86_implicit_root(address_bits, "rdx").unwrap_or("rdx");
             let text = format!("__{}{suffix}", label(effect.as_ref()));
             self.token(line, &text, TokenKind::Intrinsic, value.origin, value.basis);
             line.text.push('(');
@@ -4635,7 +4649,7 @@ impl Printer<'_> {
                     continue;
                 }
                 let name = function.var_name(var);
-                if !(name == "rax" || (reads_rdx && name == "rdx")) {
+                if !(name == accumulator || (reads_high && name == high)) {
                     continue;
                 }
                 if !std::mem::replace(&mut first, false) {

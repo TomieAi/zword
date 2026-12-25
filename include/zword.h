@@ -521,15 +521,27 @@ static int zw_has(const char *s, const char *part) {
         if (zw_starts(s, part)) return 1;
     return 0;
 }
-/* The width an effect's name gives: the number after the first `bits`
- * that is followed by one (`reverse_bits_bits64` is 64). */
+/* The operand (or element) width an effect's name gives: the number
+ * after the first `bits` that is followed by one (`reverse_bits_bits64`
+ * is 64, `x86_string_address_bits32_element_bits8_...` is 8). An
+ * `address_bits<N>` token is the implicit-root/address width of a
+ * 32-bit x86 effect, never the operand width, so it is skipped: a
+ * divide spelled `x86_divide_address_bits32_bits8` is an 8-bit divide,
+ * which this header does not implement and must stop on, not a 32-bit
+ * one to compute. */
 static int zw_bits_of(const char *s) {
-    for (; *s; s++)
+    for (; *s; s++) {
+        if (zw_starts(s, "address_bits") && s[12] >= '0' && s[12] <= '9') {
+            s += 12;
+            while (s[1] >= '0' && s[1] <= '9') s++;
+            continue;
+        }
         if (zw_starts(s, "bits") && s[4] >= '0' && s[4] <= '9') {
             int v = 0;
             for (s += 4; *s >= '0' && *s <= '9'; s++) v = v * 10 + (*s - '0');
             return v;
         }
+    }
     return 0;
 }
 /* The one general register the text gave besides the implicit ones. */
@@ -924,14 +936,18 @@ static zw_state zw_effect(const char *name, zw_state s) {
     }
 #if defined(__x86_64__)
     if (zw_starts(name, "x86_float_")) return zw_x86_float(name, s);
-    if (zw_starts(name, "x86_system_cpuid")) {
+    /* At address width 32 the name carries the token before the op:
+     * `x86_system_address_bits32_cpuid` (64 is the omitted default). */
+    if (zw_starts(name, "x86_system_cpuid") ||
+        zw_starts(name, "x86_system_address_bits32_cpuid")) {
         /* The host's own answer, as the original instruction gets it. */
         uint32_t a, b, c, d;
         __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"((uint32_t)s.rax), "c"((uint32_t)s.rcx));
         o.rax = a, o.rbx = b, o.rcx = c, o.rdx = d;
         return o;
     }
-    if (zw_starts(name, "x86_system_rdtsc")) {
+    if (zw_starts(name, "x86_system_rdtsc") ||
+        zw_starts(name, "x86_system_address_bits32_rdtsc")) {
         /* The time-stamp counter is machine state: the instruction itself
          * reads it, as the original does (EDX:EAX, upper halves cleared). */
         uint32_t a, d;

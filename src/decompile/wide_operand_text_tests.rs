@@ -11,9 +11,9 @@
 use crate::decompile::emit::tests::{check_citations, run_profile, side, text};
 use crate::decompile::profile;
 use crate::decompile::ssa_build::tests::{
-    absolute, based, block, constant, function, memory, read, read_bits, store, write,
+    absolute, based, block, constant, function, location, memory, read, read_bits, store, write,
 };
-use crate::ir::{Effect, Value};
+use crate::ir::{Effect, EffectiveAddress, EffectiveAddressParts, Value};
 
 fn multiply(multiplier: Value, bits: u16, signed: bool) -> Effect {
     Effect::X86WideMultiply {
@@ -33,6 +33,53 @@ fn divide(divisor: Value, bits: u16, signed: bool) -> Effect {
     }
 }
 
+fn multiply32(multiplier: Value, bits: u16, signed: bool) -> Effect {
+    Effect::X86WideMultiply {
+        multiplier,
+        bits,
+        signed,
+        address_bits: 32,
+    }
+}
+
+fn divide32(divisor: Value, bits: u16, signed: bool) -> Effect {
+    Effect::X86Divide {
+        divisor,
+        bits,
+        signed,
+        address_bits: 32,
+    }
+}
+
+fn write32(root: &str, value: Value) -> Effect {
+    Effect::Write {
+        destination: location(root, 0, 32),
+        value,
+        zero_extend_upper: false,
+    }
+}
+
+fn store32(address: u64, root: &str) -> Effect {
+    Effect::Write {
+        destination: memory(
+            EffectiveAddress::from(EffectiveAddressParts {
+                segment: None,
+                linear_bits: None,
+                base: None,
+                index: None,
+                index_signed: false,
+                scale: 1,
+                displacement: 0,
+                address_bits: 32,
+                absolute: Some(address),
+            }),
+            32,
+        ),
+        value: read_bits(root, 32),
+        zero_extend_upper: false,
+    }
+}
+
 /// `mov rax, rcx` (and whatever `before` sets), the effect, and both
 /// halves stored, so that each is printed as a result of the call.
 fn emitted(
@@ -49,6 +96,25 @@ fn emitted(
     let ir = function(vec![block(0, &[], body)]);
     let output = run_profile(&ir, Some(side("pe", "x86_64")), profile);
     check_citations("wide operands", &output);
+    text(&output)
+}
+
+/// The 32-bit-address form: `mov eax, ecx`, the effect, and both halves
+/// stored, so that each is printed as a result of the call.
+fn emitted32(
+    before: Vec<Effect>,
+    effect: Effect,
+    profile: &'static profile::SemanticProfile,
+) -> String {
+    let mut body = vec![write32("eax", read_bits("ecx", 32))];
+    body.extend(before);
+    body.push(effect);
+    body.push(store32(0x2000, "eax"));
+    body.push(store32(0x2004, "edx"));
+    body.push(Effect::Return { stack_pop_bytes: 0 });
+    let ir = function(vec![block(0, &[], body)]);
+    let output = run_profile(&ir, Some(side("pe", "i386")), profile);
+    check_citations("wide operands 32", &output);
     text(&output)
 }
 
@@ -130,5 +196,29 @@ fn a_divide_names_its_dividend_and_gives_its_divisor() {
     has(
         &emitted(Vec::new(), divide(read("rcx"), 64, true), layer()),
         "__x86_divide_bits64_signed(rax=rcx, rdx=rdx, src=rcx",
+    );
+}
+
+/// At address width 32 the implicit roots are EAX and EDX: an `idiv ecx`
+/// with EDX zeroed names both halves of EDX:EAX, and a `mul edx` names
+/// EAX with EDX only as `src` (a 32-bit multiply does not read the high
+/// root). Filtering the reads by the 64-bit names dropped both.
+#[test]
+fn a_32_bit_divide_and_multiply_name_eax_and_edx() {
+    has(
+        &emitted32(
+            vec![write32("edx", Value::Constant { value: 0, bits: 32 })],
+            divide32(read_bits("ecx", 32), 32, true),
+            layer(),
+        ),
+        "__x86_divide_address_bits32_bits32_signed(eax=ecx, edx=0, src=(uint32_t)ecx",
+    );
+    has(
+        &emitted32(
+            Vec::new(),
+            multiply32(read_bits("edx", 32), 32, false),
+            layer(),
+        ),
+        "__x86_wide_multiply_address_bits32_bits32(eax=ecx, src=(uint32_t)edx",
     );
 }

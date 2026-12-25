@@ -1479,7 +1479,35 @@ int main(int argc, char **argv) {
         else if (argv[1][0] == 'c')   /* mul rcx */
             show(zw_effect("x86_wide_multiply_bits64", (zw_state){.rax = 3, .rcx = 5,
                                                                   .set = ZW_HAS(rax) | ZW_HAS(rcx)}));
-        else   /* a divide without its dividend's high half */
+        else if (argv[1][0] == '8')   /* div cl at address width 32: 8-bit, unimplemented, stops */
+            show(DIV("x86_divide_address_bits32_bits8", 10, 0, 3));
+        else if (argv[1][0] == '6')   /* imul cx at address width 32: 16-bit, unimplemented, stops */
+            show(MUL("x86_wide_multiply_address_bits32_bits16_signed", 3, 5));
+        else if (argv[1][0] == 's') { /* rep stosb: 3 one-byte stores, guard byte untouched */
+            static char buf[8] = ".......";
+            zw_state o = zw_effect("x86_string_address_bits32_element_bits8_store_count",
+                                   (zw_state){.rax = 'A', .rcx = 3, .rdi = (zr_u64)(uintptr_t)buf,
+                                              .set = ZW_HAS(rax) | ZW_HAS(rcx) | ZW_HAS(rdi)});
+            printf("%s %llx %llx", buf, (unsigned long long)(o.rdi - (zr_u64)(uintptr_t)buf),
+                   (unsigned long long)o.rcx);
+        } else if (argv[1][0] == 'm') { /* rep movsw x2: 4 bytes moved, guard untouched */
+            static char src[8] = "abcd...", dst[8] = ".......";
+            zw_state o = zw_effect("x86_string_address_bits32_element_bits16_move_count",
+                                   (zw_state){.rcx = 2, .rsi = (zr_u64)(uintptr_t)src,
+                                              .rdi = (zr_u64)(uintptr_t)dst,
+                                              .set = ZW_HAS(rcx) | ZW_HAS(rsi) | ZW_HAS(rdi)});
+            printf("%s %llx %llx %llx", dst, (unsigned long long)(o.rsi - (zr_u64)(uintptr_t)src),
+                   (unsigned long long)(o.rdi - (zr_u64)(uintptr_t)dst), (unsigned long long)o.rcx);
+        } else if (argv[1][0] == 'p') { /* cpuid leaf 0, both spellings agree */
+            zw_state a = zw_effect("x86_system_cpuid", (zw_state){.rax = 0, .rcx = 0,
+                                                                  .set = ZW_HAS(rax) | ZW_HAS(rcx)});
+            zw_state b = zw_effect("x86_system_address_bits32_cpuid",
+                                   (zw_state){.rax = 0, .rcx = 0, .set = ZW_HAS(rax) | ZW_HAS(rcx)});
+            printf("%d", a.rax == b.rax && a.rbx == b.rbx && a.rcx == b.rcx && a.rdx == b.rdx);
+        } else if (argv[1][0] == 't') { /* rdtsc at address width 32: upper halves clear */
+            zw_state o = zw_effect("x86_system_address_bits32_rdtsc", (zw_state){0});
+            printf("%llx", (unsigned long long)((o.rax >> 32) | (o.rdx >> 32)));
+        } else   /* a divide without its dividend's high half */
             show(zw_effect("x86_divide_bits64", (zw_state){.rax = 10, .src = 2,
                                                            .set = ZW_HAS(rax) | ZW_HAS(src)}));
         printf("\n");
@@ -1500,6 +1528,10 @@ int main(int argc, char **argv) {
     show(DIV("x86_divide_bits64_signed", -16LL, -1LL, -1LL));
     /* div ecx: EDX:EAX = 0x1_00000005 by 3 */
     show(DIV("x86_divide_bits32", 5, 1, 3));
+    /* the same at address width 32, where the name carries address_bits32
+     * before the operand width: mul edx, then div ecx as above */
+    show(MUL("x86_wide_multiply_address_bits32_bits32", 0xffffffffULL, 2));
+    show(DIV("x86_divide_address_bits32_bits32", 5, 1, 3));
     printf("\n");
     return 0;
 }
@@ -1523,7 +1555,24 @@ int main(int argc, char **argv) {
                 "1/0",                                    # 10 / 10
                 "10/0",                                   # -16 / -1 = 16, remainder 0
                 "55555557/0",                             # 0x100000005 / 3 = 0x55555557, remainder 0
+                "fffffffe/1",                             # address_bits32 spelling of mul edx above
+                "55555557/0",                             # address_bits32 spelling of div ecx above
             ])
+            # At address width 32 the operand/element width is the second
+            # token, not address_bits32: 8/16-bit divides and multiplies
+            # stop as their 64-bit-address spellings do, string elements
+            # are 1/2 bytes, and cpuid/rdtsc run under either spelling.
+            for arg, expected in (("s", ["AAA....", "3", "0"]),
+                                  ("m", ["abcd...", "4", "4", "0"]),
+                                  ("p", ["1"]), ("t", ["0"])):
+                out = subprocess.run([str(tmp / "t"), arg], capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, arg + out.stdout + out.stderr)
+                self.assertEqual(out.stdout.split(), expected, arg)
+            for arg, reason in (("8", "stop x86_divide_address_bits32_bits8"),
+                                ("6", "stop x86_wide_multiply_address_bits32_bits16_signed")):
+                out = subprocess.run([str(tmp / "t"), arg], capture_output=True, text=True)
+                self.assertEqual(out.returncode, 3, arg + out.stdout)
+                self.assertIn(reason, out.stdout, arg)
             # The text before the layer is read as it was: the one register
             # besides RAX and RDX (`mul rcx`); `rax=..., rdx=...` is `mul rdx`
             # or `mul qword ptr [rdx]`, which it does not tell apart, and
